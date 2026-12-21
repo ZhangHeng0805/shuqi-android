@@ -777,6 +777,7 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
     var contactTarget by remember { mutableStateOf(-1) }
     var contactNums by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var contactNoNum by remember { mutableStateOf(false) }
+    var contactNoPerm by remember { mutableStateOf(false) }
     val contactLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickContact()
     ) { uri ->
@@ -794,6 +795,15 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                 else -> contactNums = nums
             }
         } else {
+            contactTarget = -1
+        }
+    }
+    // 没给通讯录权限时，先把权限要到手再开选择器，否则读回来一定是空的
+    val contactPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) contactLauncher.launch(null) else {
+            contactNoPerm = true
             contactTarget = -1
         }
     }
@@ -882,7 +892,8 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                                     .background(BlueSoft)
                                     .clickable {
                                         contactTarget = index
-                                        contactLauncher.launch(null)
+                                        if (Contacts.canRead(ctx)) contactLauncher.launch(null)
+                                        else contactPermLauncher.launch(android.Manifest.permission.READ_CONTACTS)
                                     }
                                     .padding(horizontal = 7.dp, vertical = 5.dp)
                             )
@@ -1027,6 +1038,17 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
             text = { Text("换一个联系人，或者直接手打号码。", fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = { contactNoNum = false; contactTarget = -1 }) { Text("知道了") }
+            }
+        )
+    }
+
+    if (contactNoPerm) {
+        AlertDialog(
+            onDismissRequest = { contactNoPerm = false },
+            title = { Text("没给通讯录权限", fontSize = 16.sp) },
+            text = { Text("读号码需要通讯录权限。可以在系统设置里给「送气助手」打开，也可以直接手打号码。", fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { contactNoPerm = false }) { Text("知道了") }
             }
         )
     }
