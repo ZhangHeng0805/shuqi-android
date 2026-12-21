@@ -1269,6 +1269,18 @@ object Repo {
         return CustStats(bills, qty, amount, paid, repaid, first, last, qty - returned)
     }
 
+    /** 这家客户累计用气多少只，按瓶种拆开算 */
+    fun customerQtyByType(customerId: Long): Map<Long, Int> {
+        val out = mutableMapOf<Long, Int>()
+        r().rawQuery(
+            """SELECT i.type_id,COALESCE(SUM(i.qty),0) FROM bill_item i
+                 JOIN bill b ON b.id=i.bill_id
+               WHERE b.customer_id=? GROUP BY i.type_id""",
+            arrayOf(customerId.toString())
+        ).use { c -> while (c.moveToNext()) out[c.getLong(0)] = c.getInt(1) }
+        return out
+    }
+
     /** 客户手上还没退的空瓶，按瓶种拆 */
     fun customerBottles(customerId: Long): Map<Long, Int> {
         val out = mutableMapOf<Long, Int>()

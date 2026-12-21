@@ -1177,6 +1177,9 @@ fun CustomerDetailScreen(
             LaunchedEffect(detTab) { if (detailScroll.value > 400) detailScroll.animateScrollTo(0) }
             // 总消费 / 总用气：一眼看出这个客户分量
             val st = remember(rev) { Repo.custStats(customerId) }
+            val types = remember { Repo.types() }
+            val bottles = remember(rev) { Repo.customerBottles(customerId) }
+            val qtyByType = remember(rev) { Repo.customerQtyByType(customerId) }
             CardBox {
                 SectionTitle(
                     "用气情况",
@@ -1186,6 +1189,21 @@ fun CustomerDetailScreen(
                     KV("总消费", "¥${money2(st.amount)}", Blue)
                     KV("总用气", "${st.qty} 只", Violet)
                     KV("已收款", "¥${money2(st.totalIn)}", if (st.totalIn > 0.001) Ok else InkDark)
+                }
+                // 总用气再拆到瓶种：大瓶几只、小瓶几只
+                val byType = types.filter { (qtyByType[it.id] ?: 0) > 0 }
+                if (byType.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        byType.forEach { t ->
+                            Tag("${t.name} ${qtyByType[t.id] ?: 0} 只", Violet, VioletSoft)
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 Divider()
@@ -1282,8 +1300,6 @@ fun CustomerDetailScreen(
                 }
             }
 
-            val bottles = remember(rev) { Repo.customerBottles(customerId) }
-            val types = remember { Repo.types() }
             CardBox {
                 SectionTitle(
                     "客户欠瓶（待收）",
