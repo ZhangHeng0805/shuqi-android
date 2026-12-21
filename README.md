@@ -6,6 +6,20 @@
 
 当前版本：`1.1.0`（versionCode 11）
 
+## 界面
+
+真机截图（Redmi / Android 16，1220×2712）。客户的店名和头像已打码，金额为实际数据。
+
+| 工作台 | 客户列表 | 报表 · 概览 |
+|:--:|:--:|:--:|
+| <img src="docs/screenshots/01-workbench.png" width="250" alt="工作台"> | <img src="docs/screenshots/02-customers.png" width="250" alt="客户列表"> | <img src="docs/screenshots/03-report.png" width="250" alt="报表概览"> |
+| 六个入口进各功能；今日要提醒直接给欠款、欠瓶；今日统计按瓶种拆开 | 欠款、欠瓶一眼可见；左滑删除；顶部搜名字 / 电话 / 地址 / 备注 | 近 7 天卖气柱状图，点柱子看当天明细；下面是卖气与充气汇总 |
+
+| 开单 | 记账单 |
+|:--:|:--:|
+| <img src="docs/screenshots/05-order.png" width="250" alt="开单"> | <img src="docs/screenshots/04-cashbook.png" width="250" alt="记账单"> |
+| 勾瓶数即算小计；收回空瓶可挂这一单；三个渠道组合收款，差额自动挂账 | 每天记手里的现金 / 微信 / 支付宝，和上次结余对照；开销单独记 |
+
 ## 现在能做什么
 
 ### 客户
