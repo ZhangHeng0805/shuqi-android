@@ -390,8 +390,9 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         val info = remember(json) { summarize(json) }
         val types = remember(json) { typesIn(json) }
         val cntIn = remember(json) { countsIn(json) }
-        // 默认全部合并，想覆盖哪类就点哪类的「覆盖」
-        val replaceTypes = remember(json) { mutableStateListOf<String>() }
+        // 默认整份覆盖：对面删掉的、改过的，这台手机跟着一致，不用再逐类点；
+        // 只想补缺的，在上面点「全部合并」
+        val replaceTypes = remember(json) { mutableStateListOf<String>().apply { addAll(types) } }
         var confirmOver by remember(json) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingJson = null; pendingKey = "" },
@@ -507,7 +508,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                             lineHeight = 19.sp
                         )
                         Spacer(Modifier.height(8.dp))
-                        Hint("清空后不能撤销。只想补缺的那几类，用「全部合并」更稳。", Danger, DangerSoft)
+                        Hint("清空前会自动存一份快照，备份页能找回。只想补缺的那几类，用「全部合并」更稳。", Danger, DangerSoft)
                     }
                 },
                 confirmButton = {
