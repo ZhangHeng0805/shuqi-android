@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -544,7 +545,7 @@ fun CustomersScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(end = 24.dp),
+                    .padding(end = 30.dp),
                 contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 78.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -577,32 +578,36 @@ fun CustomersScreen(
                 }
             }
 
-            // 右侧字母条，点一下直接跳到那一段；这一页没有的字母是灰的
+            // 右侧字母条：铺满整个列表高度、每格均分，点一下跳到那一段；这一页没有的字母是灰的
             Column(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 2.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0x0A000000))
-                    .padding(vertical = 6.dp, horizontal = 3.dp),
+                    .fillMaxHeight()
+                    .width(28.dp)
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // 注意别写成 listOf(OPEN_KEY) + ALPHABET：String 会被当成一整个元素，
                 // 结果整串字母挤在一行横着显示，要逐字母拆开
                 (listOf(OPEN_KEY) + ALPHABET.map { it.toString() }).forEach { key ->
                     val at = jump[key]
-                    Text(
-                        key,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (at != null) Blue else Sub.copy(alpha = 0.3f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
                             .clickable(enabled = at != null) {
                                 at?.let { i -> scope.launch { listState.scrollToItem(i) } }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            key,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (at != null) Blue else Sub.copy(alpha = 0.3f)
+                        )
+                    }
                 }
             }
 
