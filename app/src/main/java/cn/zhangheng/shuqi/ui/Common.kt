@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -514,6 +515,37 @@ fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshol
                     try {
                         scroll.animateScrollTo(0)
                         if (scroll.value != 0) scroll.scrollTo(0)
+                    } finally {
+                        going = false
+                    }
+                }
+            }
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("↑", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(4.dp))
+        Text("顶部", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** 客户列表用的是 LazyColumn，按「滑过第几行」判断，别拿像素比 */
+@Composable
+fun BackToTopButton(scroll: LazyListState, modifier: Modifier = Modifier, threshold: Int = 3) {
+    val scope = rememberCoroutineScope()
+    var going by remember { mutableStateOf(false) }
+    if (!going && scroll.firstVisibleItemIndex <= threshold) return
+    Row(
+        modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Blue)
+            .clickable {
+                if (going) return@clickable
+                going = true
+                scope.launch {
+                    try {
+                        scroll.animateScrollToItem(0)
+                        if (scroll.firstVisibleItemIndex != 0) scroll.scrollToItem(0)
                     } finally {
                         going = false
                     }

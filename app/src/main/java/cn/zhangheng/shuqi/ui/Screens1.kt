@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,6 +37,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,10 +54,15 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.zhangheng.shuqi.BuildConfig
 import cn.zhangheng.shuqi.data.AddrInput
+import cn.zhangheng.shuqi.data.CustomerBrief
 import cn.zhangheng.shuqi.data.Repo
 import cn.zhangheng.shuqi.util.CallWatch
 import cn.zhangheng.shuqi.util.Contacts
 import cn.zhangheng.shuqi.util.Loc
+import cn.zhangheng.shuqi.util.Pinyin
+import kotlinx.coroutines.launch
+import java.text.Collator
+import java.util.Locale
 
 /**
  * 工作台和客户列表的滚动位置、客户搜索词放在组合外面。
@@ -64,7 +74,7 @@ class HomeUi {
 
 class CustomersUi {
     val q = mutableStateOf("")
-    val scroll = ScrollState(0)
+    val listState = LazyListState(0, 0)
 }
 
 @Composable
@@ -479,10 +489,18 @@ fun CustomersScreen(
     val list = remember(q, rev) { Repo.customers(q) }
     var delCustomer by remember { mutableStateOf<Long?>(null) }
 
+    // 未结算的钉在最前面，其余按首字母分段
+    val openDebt = remember(list) { list.filter { it.debt > 0.001 || it.bottles != 0 } }
+    val settled = remember(list) { list.filter { !(it.debt > 0.001 || it.bottles != 0) } }
+
     Column(Modifier.fillMaxSize()) {
         AppBar(
             title = if (pickMode) "选客户开单" else "客户",
-            subtitle = if (pickMode) "点客户直接开单" else "共 ${list.size} 户",
+            subtitle = when {
+                pickMode -> "点客户直接开单"
+                openDebt.isEmpty() -> "共 ${list.size} 户"
+                else -> "共 ${list.size} 户 · ${openDebt.size} 户未结算"
+            },
             // 客户是底部标签页，返回箭头没地方去；只有进来挑客户时才留
             back = pickMode,
             onBack = onBack,
@@ -500,66 +518,96 @@ fun CustomersScreen(
             )
         }
         Box(Modifier.weight(1f)) {
-        val listScroll = ui.scroll
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(listScroll)
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            list.forEach { c ->
-                SwipeDelete(onDelete = { delCustomer = c.id }) {
-                    CardBox(onClick = { if (pickMode) onPick(c.id) else onOpen(c.id) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(BlueSoft),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    c.name.take(1),
-                                    color = Blue,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(c.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    if (c.phone.isBlank()) "无电话" else c.phone,
-                                    fontSize = 11.5.sp,
-                                    color = Sub
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                if (c.debt > 0) {
-                                    Text("欠 ¥${money2(c.debt)}", fontSize = 12.sp, color = Warn, fontWeight = FontWeight.Bold)
-                                } else {
-                                    Text("不欠款", fontSize = 11.5.sp, color = Sub)
-                                }
-                                if (c.bottles != 0) {
-                                    Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet)
-                                }
-                            }
-                        }
+            val scope = rememberCoroutineScope()
+            val listState = ui.listState
+
+            // 未结算的钉在最前面；其余跟手机通讯录一样按首字母分段
+            val groups = remember(settled) { byInitial(settled) }
+            // 索引条上每个字母落在列表的第几行，用来跳转
+            val jump = remember(openDebt, groups) {
+                val m = HashMap<String, Int>()
+                var i = 0
+                if (openDebt.isNotEmpty()) {
+                    m[OPEN_KEY] = 0
+                    i += openDebt.size + 1
+                }
+                groups.forEach { (ch, rows) ->
+                    m[ch.toString()] = i
+                    i += rows.size + 1
+                }
+                m
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(end = 24.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 78.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (openDebt.isNotEmpty()) {
+                    item(key = "h-open") {
+                        LetterHead(
+                            "未结算",
+                            "${openDebt.size} 户 · 共欠 ¥${money2(openDebt.sumOf { it.debt })}"
+                        )
+                    }
+                    items(openDebt, key = { "c${it.id}" }) { c ->
+                        CustomerRow(c, pickMode, onOpen, onPick) { delCustomer = it }
+                    }
+                }
+                groups.forEach { (ch, rows) ->
+                    item(key = "h-$ch") {
+                        LetterHead(
+                            if (ch == Pinyin.OTHER) "其他" else ch.toString(),
+                            if (ch == Pinyin.OTHER) "${rows.size} 户 · 名字不是汉字开头" else "${rows.size} 户"
+                        )
+                    }
+                    items(rows, key = { "c${it.id}" }) { c ->
+                        CustomerRow(c, pickMode, onOpen, onPick) { delCustomer = it }
+                    }
+                }
+                if (list.isEmpty()) {
+                    item {
+                        Hint("没找到客户，点右上角「＋新增」建一个。", Ink2, Color(0xFFF1F3F7))
                     }
                 }
             }
-            if (list.isEmpty()) {
-                Hint("没找到客户，点右上角「＋新增」建一个。", Ink2, Color(0xFFF1F3F7))
+
+            // 右侧字母条，点一下直接跳到那一段；这一页没有的字母是灰的
+            Column(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 2.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0x0A000000))
+                    .padding(vertical = 6.dp, horizontal = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                (listOf(OPEN_KEY) + ALPHABET).forEach { key ->
+                    val at = jump[key]
+                    Text(
+                        key,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (at != null) Blue else Sub.copy(alpha = 0.3f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = at != null) {
+                                at?.let { i -> scope.launch { listState.scrollToItem(i) } }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                }
             }
-            Spacer(Modifier.height(72.dp))
-        }
-        BackToTopButton(
-            listScroll,
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 18.dp)
-        )
+
+            BackToTopButton(
+                listState,
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 36.dp, bottom = 18.dp)
+            )
         }
     }
 
@@ -588,6 +636,89 @@ fun CustomersScreen(
             },
             dismissButton = { TextButton(onClick = { delCustomer = null }) { Text("不删") } }
         )
+    }
+}
+
+// ---------------- 客户列表：分组与行 ----------------
+
+/** 索引条最上面那一格，指的是「未结算」这一段 */
+private const val OPEN_KEY = "未"
+
+private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+private val nameCollator: Collator = Collator.getInstance(Locale.CHINA)
+
+/** 按首字母分段，段内按拼音排；没认出来的归到「其他」放最后 */
+private fun byInitial(list: List<CustomerBrief>): List<Pair<Char, List<CustomerBrief>>> {
+    val cmp = Comparator<CustomerBrief> { a, b ->
+        var r = Pinyin.sortKey(a.name).compareTo(Pinyin.sortKey(b.name))
+        if (r == 0) r = nameCollator.compare(a.name, b.name)
+        if (r == 0) r = a.id.compareTo(b.id)
+        r
+    }
+    return list.sortedWith(cmp).groupBy { Pinyin.initial(it.name) }.toList()
+}
+
+@Composable
+private fun LetterHead(title: String, hint: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Blue)
+        Spacer(Modifier.width(6.dp))
+        Text(hint, fontSize = 10.5.sp, color = Sub)
+    }
+}
+
+@Composable
+private fun CustomerRow(
+    c: CustomerBrief,
+    pickMode: Boolean,
+    onOpen: (Long) -> Unit,
+    onPick: (Long) -> Unit,
+    onDelete: (Long) -> Unit
+) {
+    SwipeDelete(onDelete = { onDelete(c.id) }) {
+        CardBox(onClick = { if (pickMode) onPick(c.id) else onOpen(c.id) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(BlueSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        c.name.take(1),
+                        color = Blue,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(c.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (c.phone.isBlank()) "无电话" else c.phone,
+                        fontSize = 11.5.sp,
+                        color = Sub
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (c.debt > 0) {
+                        Text("欠 ¥${money2(c.debt)}", fontSize = 12.sp, color = Warn, fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("不欠款", fontSize = 11.5.sp, color = Sub)
+                    }
+                    if (c.bottles != 0) {
+                        Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet)
+                    }
+                }
+            }
+        }
     }
 }
 
