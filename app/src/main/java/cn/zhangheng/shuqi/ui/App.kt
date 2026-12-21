@@ -155,7 +155,15 @@ fun App() {
             .background(BgColor)
             .statusBarsPadding()
     ) {
-        Box(Modifier.weight(1f)) {
+        // 有底部标签栏的页面由 BottomBar 自己让开系统手势区；
+        // 压栈进来的页面（开单、编辑、客户详情、库存、记账单、备份、同步、选点地图…）
+        // 没有标签栏，原来内容会一直画到屏幕最底下，按钮和列表最后一行被导航栏挡住、点不到，
+        // 这里统一补一次底部间距，各页面就不用自己算了
+        Box(
+            Modifier
+                .weight(1f)
+                .then(if (showTabs) Modifier else Modifier.navigationBarsPadding())
+        ) {
             key(rev, route) {
                 when (val r = route) {
                     is Route.Home -> HomeScreen(go, homeUi)

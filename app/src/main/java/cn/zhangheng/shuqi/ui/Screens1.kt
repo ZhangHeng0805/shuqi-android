@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -521,13 +520,8 @@ fun CustomersScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        // 开单选客户这条链路没有底部标签栏，页面会顶到屏幕最下面，
-        // 得自己让开系统手势/导航区，否则字母条最后一个字母点不到
-        Box(
-            Modifier
-                .weight(1f)
-                .then(if (pickMode) Modifier.navigationBarsPadding() else Modifier)
-        ) {
+        // 底部让位统一在 App 里做了（非标签页给 navigationBarsPadding），这里不用再补
+        Box(Modifier.weight(1f)) {
             val scope = rememberCoroutineScope()
             val listState = ui.listState
 
