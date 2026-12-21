@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -154,6 +160,9 @@ fun App() {
             .fillMaxSize()
             .background(BgColor)
             .statusBarsPadding()
+            // 开了 edge-to-edge 之后软键盘不会自动把内容顶上去，
+            // 开单页最下面的备注框会被键盘挡住；在这里统一让位
+            .imePadding()
     ) {
         // 有底部标签栏的页面由 BottomBar 自己让开系统手势区；
         // 压栈进来的页面（开单、编辑、客户详情、库存、记账单、备份、同步、选点地图…）
@@ -162,7 +171,14 @@ fun App() {
         Box(
             Modifier
                 .weight(1f)
-                .then(if (showTabs) Modifier else Modifier.navigationBarsPadding())
+                // 键盘弹出来的时候键盘已经盖住导航栏了，这时候别再叠一层导航栏间距，
+                // 不然键盘上方会多出一条莫名其妙的缝
+                .then(
+                    if (showTabs) Modifier
+                    else Modifier.windowInsetsPadding(
+                        WindowInsets.navigationBars.exclude(WindowInsets.ime)
+                    )
+                )
         ) {
             key(rev, route) {
                 when (val r = route) {
