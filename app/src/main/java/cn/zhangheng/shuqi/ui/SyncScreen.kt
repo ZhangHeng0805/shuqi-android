@@ -1,0 +1,625 @@
+package cn.zhangheng.shuqi.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.Backup
+import cn.zhangheng.shuqi.net.LanServer
+import cn.zhangheng.shuqi.net.Qr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * 局域网扫码同步：一台当主机开热点/连同一 Wi-Fi 出二维码，
+ * 另一台扫码把数据拉过去（合并或覆盖）。
+ */
+@Composable
+fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
+    var scan by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // ---- 主机 ----
+    val picked = remember { mutableStateListOf<String>().apply { addAll(Backup.ALL) } }
+    val cnt = remember { Backup.counts() }
+    val brief = remember { Backup.brief() }
+    var server by remember { mutableStateOf<LanServer?>(null) }
+    var hostUrl by remember { mutableStateOf("") }
+    val logs = remember { mutableStateListOf<String>() }
+    val qr = remember(hostUrl) {
+        if (hostUrl.isBlank()) null else runCatching { Qr.bitmap(hostUrl, 720) }.getOrNull()
+    }
+
+    // ---- 客机 ----
+    var loading by remember { mutableStateOf(false) }
+    var pendingJson by remember { mutableStateOf<String?>(null) }
+    var pendingFrom by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf<String?>(null) }
+    // 导完弹一个明显的完成提示，别让人猜到底成没成
+    var doneMsg by remember { mutableStateOf<String?>(null) }
+    // 主机这边：给谁发过，发完在卡片上留一行
+    var sentTo by remember { mutableStateOf("") }
+    // 本次同步的会话密钥和配对码：数据用 key 加密，配对码给两边人对一眼
+    var sessionKey by remember { mutableStateOf("") }
+    var hostCode by remember { mutableStateOf("") }
+    // 客机：拉下来的这份数据是不是加密的、用的哪个 key
+    var pendingKey by remember { mutableStateOf("") }
+
+    fun say(text: String) {
+        android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    androidx.compose.runtime.LaunchedEffect(sentTo) {
+        if (sentTo.isNotBlank()) say("备份已发给 $sentTo")
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { server?.stop() }
+    }
+
+    fun startHost() {
+        if (picked.isEmpty()) {
+            msg = "先勾上要发过去的数据"
+            return
+        }
+        logs.clear()
+        val key = cn.zhangheng.shuqi.data.BackupCrypto.sessionKey()
+        sessionKey = key
+        hostCode = cn.zhangheng.shuqi.data.BackupCrypto.pairCode(key)
+        val s = LanServer({
+            // 数据在发出去之前就加密好：同一 Wi-Fi 抓包也只是一串密文
+            cn.zhangheng.shuqi.data.BackupCrypto.encrypt(Backup.exportJson(picked.toSet()), key)
+        }, key)
+        val ip = s.start { line ->
+            logs.add(0, line)
+            if (logs.size > 6) logs.removeAt(logs.lastIndex)
+            // 主机这边「发出去」也算一次同步完成，给个回执
+            if (line.contains("已经把备份发给")) {
+                sentTo = line.substringAfter("发给 ").substringBefore("，").trim()
+            }
+        }
+        if (ip == null) {
+            msg = "连不上局域网：先让两台手机连同一个 Wi-Fi（或开热点让另一台连）"
+            sessionKey = ""
+            hostCode = ""
+            return
+        }
+        server = s
+        hostUrl = s.url
+        msg = null
+    }
+
+    fun stopHost() {
+        server?.stop()
+        server = null
+        hostUrl = ""
+        sessionKey = ""
+        hostCode = ""
+    }
+
+    fun fetch(url: String) {
+        loading = true
+        msg = null
+        pendingFrom = url.substringAfter("http://").substringBefore("/")
+        val key = url.substringAfter("k=", "").substringBefore("&")
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 10000
+                        requestMethod = "GET"
+                    }
+                    val code = conn.responseCode
+                    val body = (if (code == 200) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText() }
+                    conn.disconnect()
+                    if (code == 200) body else null
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            loading = false
+            if (text.isNullOrBlank()) {
+                msg = "没拉下来：先确认对面点过「开启同步」、两台手机在同一个 Wi-Fi 下" +
+                    "（发过一次就自动关了，要让对面重新点开启）"
+            } else if (cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text)) {
+                if (key.isBlank()) {
+                    msg = "这份数据是加密的，但二维码里没带密钥，重新扫一次"
+                } else {
+                    val plain = cn.zhangheng.shuqi.data.BackupCrypto.decrypt(text, key)
+                    if (plain == null) {
+                        msg = "解不开这份数据：密钥对不上或者传输中被改过，重新扫码试试"
+                    } else {
+                        pendingJson = plain
+                        pendingKey = key
+                        say("配对码 ${cn.zhangheng.shuqi.data.BackupCrypto.pairCode(key)}，和主机对一下")
+                    }
+                }
+            } else {
+                pendingJson = text
+                pendingKey = ""
+            }
+        }
+    }
+
+    fun doImport(replaceTypes: Set<String>) {
+        val json = pendingJson ?: return
+        val scopes = runCatching {
+            val arr: JSONArray = JSONObject(json).optJSONArray("scope") ?: JSONArray()
+            (0 until arr.length()).map { arr.getString(it) }.toSet()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
+        // 覆盖会先清空，动手前自动留一份现场
+        val snap = if (replaceTypes.isNotEmpty()) Backup.snapshot("同步覆盖前") else ""
+        val r = Backup.importJson(json, scopes, replaceTypes.intersect(scopes))
+        msg = if (r.ok && snap.isNotBlank()) r.message + "（覆盖前已自动存快照）" else r.message
+        if (r.ok) {
+            onChanged()
+            doneMsg = r.message
+            say("同步完成")
+        } else {
+            say("同步没成功，看看下面的提示")
+        }
+        pendingJson = null
+        pendingKey = ""
+    }
+
+    if (scan) {
+        QrScanScreen(
+            onResult = { url ->
+                scan = false
+                fetch(url)
+            },
+            onHint = { msg = it },
+            onBack = { scan = false }
+        )
+        return
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar(
+            title = "局域网同步",
+            subtitle = "同一个 Wi-Fi 下扫码搬数据",
+            back = true,
+            onBack = onBack
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 主机
+            CardBox {
+                SectionTitle("① 这部手机当主机")
+                if (hostUrl.isBlank()) {
+                    Text(
+                        "先勾要发出去的数据，点开启后会出现二维码，让另一台手机扫。",
+                        fontSize = 11.5.sp, color = Ink2, lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Backup.ALL.forEach { k ->
+                        val on = picked.contains(k)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (on) picked.remove(k) else picked.add(k)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = on,
+                                onCheckedChange = { if (on) picked.remove(k) else picked.add(k) },
+                                colors = CheckboxDefaults.colors(checkedColor = Blue)
+                            )
+                            Text(
+                                Backup.label(k),
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "${cnt[k] ?: 0} ${Backup.unit(k)}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (on) Blue else Sub
+                                )
+                                val b = brief[k] ?: ""
+                                if (b.isNotEmpty()) {
+                                    Text(b, fontSize = 9.5.sp, color = Sub)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { startHost() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("开启局域网同步") }
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (qr != null) {
+                            Image(
+                                bitmap = qr.asImageBitmap(),
+                                contentDescription = "同步二维码",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(220.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        hostUrl,
+                        fontSize = 10.5.sp,
+                        color = Sub,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (hostCode.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Hint(
+                            "配对码 $hostCode　数据已加密，发出去一次就自动关；" +
+                                "客机那边会显示同一个码，对上了才是同一份数据。",
+                            Ink2,
+                            Color(0xFFF4F6FA)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { stopHost() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("停止同步") }
+                    }
+                    if (logs.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        logs.forEach { l ->
+                            Text("· $l", fontSize = 10.5.sp, color = Ink2, lineHeight = 15.sp)
+                        }
+                    } else {
+                        Spacer(Modifier.height(6.dp))
+                        Text("等另一台手机扫码…", fontSize = 10.5.sp, color = Sub)
+                    }
+                    if (sentTo.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Hint(
+                            "已经发到 $sentTo 了。对方那边导入完会提示「同步完成」，这边可以停掉同步。",
+                            Ok,
+                            OkSoft
+                        )
+                    }
+                }
+            }
+
+            // 客机
+            CardBox {
+                SectionTitle("② 这部手机接收")
+                Text(
+                    "另一台手机开好同步后，在这里扫码。拉下来的是对面勾选的那几类数据，" +
+                        "导完可以选合并或覆盖。",
+                    fontSize = 11.5.sp, color = Ink2, lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { scan = true },
+                    enabled = !loading,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (loading) "正在拉数据…" else "扫主机二维码") }
+                if (loading) {
+                    Spacer(Modifier.height(8.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Blue,
+                        strokeWidth = 2.dp
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Hint(
+                    "一台同时只能当一头：主机出码、客机扫码。要反方向同步，就到对面那台上开一次主机。",
+                    Ink2,
+                    Color(0xFFF4F6FA)
+                )
+            }
+
+            val m = msg
+            if (m != null) Hint(m, Ok, OkSoft)
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+
+    val json = pendingJson
+    if (json != null) {
+        val info = remember(json) { summarize(json) }
+        val types = remember(json) { typesIn(json) }
+        val cntIn = remember(json) { countsIn(json) }
+        // 默认全部合并，想覆盖哪类就点哪类的「覆盖」
+        val replaceTypes = remember(json) { mutableStateListOf<String>() }
+        var confirmOver by remember(json) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { pendingJson = null; pendingKey = "" },
+            title = { Text("从 $pendingFrom 收到数据", fontSize = 16.sp) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(info, fontSize = 12.sp, color = Ink2, lineHeight = 18.sp)
+                    if (pendingKey.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Hint(
+                            "配对码 " + cn.zhangheng.shuqi.data.BackupCrypto.pairCode(pendingKey) +
+                                "　和主机屏幕上的码对一眼，一样才是同一份数据。",
+                            Ok,
+                            OkSoft
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "每一类可以自己定：合并只补缺的、重复跳过；覆盖先清空这一类再整份写进去。",
+                        fontSize = 11.sp,
+                        color = Sub,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    // 整份怎么处理：一键全合并 / 一键全覆盖，下面再按类微调
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SyncChip("全部合并", replaceTypes.isEmpty(), Ok, OkSoft) {
+                            replaceTypes.clear()
+                        }
+                        SyncChip(
+                            "全部覆盖",
+                            types.isNotEmpty() && replaceTypes.size == types.size,
+                            Danger,
+                            DangerSoft
+                        ) {
+                            replaceTypes.clear()
+                            replaceTypes.addAll(types)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    types.forEach { k ->
+                        val over = replaceTypes.contains(k)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                Backup.label(k),
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "${cntIn[k] ?: 0} ${Backup.unit(k)}",
+                                fontSize = 10.5.sp,
+                                color = Sub
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            SyncChip("合并", !over, Ok, OkSoft) {
+                                if (over) replaceTypes.remove(k)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            SyncChip("覆盖", over, Danger, DangerSoft) {
+                                if (!over) replaceTypes.add(k)
+                            }
+                        }
+                    }
+                    if (replaceTypes.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "要覆盖：${replaceTypes.joinToString("、") { Backup.label(it) }}，这些会先被清空。",
+                            fontSize = 11.sp,
+                            color = Danger,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (types.isNotEmpty() && replaceTypes.size == types.size) {
+                        confirmOver = true
+                    } else {
+                        doImport(replaceTypes.toSet())
+                    }
+                }) {
+                    Text(
+                        when {
+                            replaceTypes.isEmpty() -> "全部合并导入"
+                            replaceTypes.size == types.size -> "全部覆盖导入"
+                            else -> "开始导入"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingJson = null; pendingKey = "" }) { Text("取消") }
+            }
+        )
+
+        // 全部覆盖会先清空这台手机上的数据，动手前再问一次
+        if (confirmOver) {
+            AlertDialog(
+                onDismissRequest = { confirmOver = false },
+                title = { Text("确定全部覆盖？", fontSize = 16.sp) },
+                text = {
+                    Column {
+                        Text(
+                            "这台手机现有的这几类数据会先清空，再用对面这份整份写进去：" +
+                                types.joinToString("、") { Backup.label(it) } + "。",
+                            fontSize = 12.5.sp,
+                            lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Hint("清空后不能撤销。只想补缺的那几类，用「全部合并」更稳。", Danger, DangerSoft)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmOver = false
+                        doImport(replaceTypes.toSet())
+                    }) { Text("确认覆盖", color = Danger) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmOver = false }) { Text("再想想") }
+                }
+            )
+        }
+    }
+
+    val dm = doneMsg
+    if (dm != null) {
+        AlertDialog(
+            onDismissRequest = { doneMsg = null },
+            title = { Text("同步完成", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(dm, fontSize = 12.5.sp, color = InkDark, lineHeight = 19.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Hint("数据已经写进这台手机，返回就能看到。对面主机可以停掉同步了。", Ok, OkSoft)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { doneMsg = null }) { Text("知道了") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    doneMsg = null
+                    onBack()
+                }) { Text("返回") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SyncChip(label: String, on: Boolean, color: Color, bg: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        fontSize = 11.5.sp,
+        color = if (on) Color.White else color,
+        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (on) color else bg)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    )
+}
+
+/** 这份数据里到底有哪几类（按 Backup.ALL 的顺序）。 */
+private fun typesIn(json: String): List<String> {
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+    val scope = o.optJSONArray("scope")
+    if (scope != null && scope.length() > 0) {
+        val set = (0 until scope.length()).map { scope.getString(it) }.toSet()
+        return Backup.ALL.filter { set.contains(it) }
+    }
+    fun has(k: String): Boolean = when (k) {
+        Backup.TYPES -> o.has("types")
+        Backup.CUSTOMERS -> o.has("customers")
+        Backup.BILLS -> o.has("bills")
+        Backup.REPAYS -> o.has("repays")
+        Backup.FILLS -> o.has("fills")
+        Backup.STOCK -> o.has("openings")
+        else -> false
+    }
+    return Backup.ALL.filter { has(it) }
+}
+
+private fun summarize(json: String): String {
+    return try {
+        val o = JSONObject(json)
+        val c = countsIn(json)
+        val s = StringBuilder()
+        Backup.ALL.forEach { k ->
+            val n = c[k] ?: 0
+            if (n > 0) s.append("${Backup.short(k)} $n ${Backup.unit(k)}　")
+        }
+        // 开单顺带报一下多少只瓶子
+        var qty = 0
+        val arr = o.optJSONArray("bills")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val items = arr.optJSONObject(i)?.optJSONArray("items") ?: continue
+                for (j in 0 until items.length()) {
+                    qty += items.optJSONObject(j)?.optInt("qty") ?: 0
+                }
+            }
+        }
+        if (qty > 0) s.append("共 $qty 只　")
+        s.toString().trim().ifBlank { "备份文件是空的" }
+    } catch (e: Exception) {
+        "这个码拉回来的东西看不懂"
+    }
+}
+
+/** 备份 JSON 里各类各有多少条 */
+private fun countsIn(json: String): Map<String, Int> {
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return emptyMap()
+    fun n(key: String) = o.optJSONArray(key)?.length() ?: 0
+    return mapOf(
+        Backup.TYPES to n("types"),
+        Backup.CUSTOMERS to n("customers"),
+        Backup.BILLS to n("bills"),
+        Backup.REPAYS to n("repays"),
+        Backup.FILLS to n("fills"),
+        Backup.STOCK to n("openings")
+    )
+}

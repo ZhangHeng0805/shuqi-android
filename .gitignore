@@ -1,0 +1,35 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+.kotlin/
+*.log
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 签名与密钥：任何情况都不要提交
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+signing.properties
+
+# 安装包与产物
+*.apk
+*.aab
+*.ap_
+*.hprof
+release/
+outputs/
+
+# 文档工具临时产物
+doc-fetch-resources/
+doc-fetch.json
+
+# 系统杂物
+.DS_Store
+Thumbs.db

@@ -1,0 +1,430 @@
+package cn.zhangheng.shuqi.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+data class BottleType(
+    val id: Long,
+    val name: String,
+    val weight: Double,
+    val sellPrice: Double,
+    val fillPrice: Double,
+    val active: Boolean = true
+)
+
+data class PhoneItem(val id: Long, val phone: String, val label: String)
+
+data class AddrItem(
+    val id: Long,
+    val addr: String,
+    val label: String,
+    val lat: Double? = null,
+    val lng: Double? = null
+) {
+    val hasCoord: Boolean get() = lat != null && lng != null
+}
+
+/** 编辑客户时的地址草稿：文字可手写，坐标由定位带入 */
+data class AddrInput(
+    val addr: String,
+    val label: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null
+)
+
+data class CustomerBrief(
+    val id: Long,
+    val name: String,
+    val phone: String,
+    val debt: Double,
+    val bottles: Int
+)
+
+data class CustomerDetail(
+    val id: Long,
+    val name: String,
+    val note: String,
+    val phones: List<PhoneItem>,
+    val addrs: List<AddrItem>,
+    val debt: Double,
+    val bottles: Int
+)
+
+data class BillLine(val typeId: Long, val qty: Int, val price: Double) {
+    val amount: Double get() = qty * price
+}
+
+data class BillRow(
+    val id: Long,
+    val customerId: Long,
+    val customerName: String,
+    val ts: Long,
+    val total: Double,
+    val paid: Double,
+    val credit: Double,
+    val summary: String,
+    /** 这笔单已经被指定的收款金额（不含冲总欠款的那种） */
+    val repaid: Double = 0.0,
+    /** 这一单卖了几只瓶，各种加起来 */
+    val qty: Int = 0,
+    /** 这一单的空瓶已经收回几只（含按时间补到这张单上的） */
+    val retQty: Int = 0
+) {
+    val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
+    val settled: Boolean get() = remain <= 0.001
+
+    /** 这单还欠几只空瓶没还 */
+    val dueQty: Int get() = (qty - retQty).coerceAtLeast(0)
+
+    /** 钱和瓶都清了才算真结清 */
+    val allSettled: Boolean get() = settled && dueQty == 0
+}
+
+data class RepayRow(
+    val id: Long,
+    val ts: Long,
+    val amount: Double,
+    val note: String,
+    val billId: Long?,
+    val billTs: Long?,
+    /** 现金 / 微信 / 支付宝，老数据为空 */
+    val way: String = ""
+)
+
+/** 客户退回来的一笔空瓶（可能挂在某一单上，也可能是单独退的） */
+data class ReturnRow(
+    val id: Long,
+    val ts: Long,
+    val typeId: Long,
+    val typeName: String,
+    val qty: Int,
+    /** 来自哪一单；单独退瓶时为空 */
+    val billId: Long? = null,
+    val billTs: Long? = null
+)
+
+data class BillDetail(
+    val id: Long,
+    val customerId: Long,
+    val ts: Long,
+    val note: String,
+    val cash: Double,
+    val wechat: Double,
+    val alipay: Double,
+    val lines: List<BillLine>,
+    val returns: Map<Long, Int>
+)
+
+data class StockLine(
+    val type: BottleType,
+    val full: Int,
+    val empty: Int,
+    val atCustomer: Int
+)
+
+/** 库存变动：新增 / 报废 */
+data class StockAdj(
+    val id: Long,
+    val ts: Long,
+    val typeName: String,
+    val fullDelta: Int,
+    val emptyDelta: Int,
+    val kind: String,
+    val note: String
+)
+
+/** 某一天收工时的库存瓶数，历史翻看用 */
+data class StockDay(
+    /** 那天零点的时间戳 */
+    val dayStart: Long,
+    val full: Int,
+    val empty: Int,
+    val atCustomer: Int
+)
+
+data class DayReport(
+    val billCount: Int = 0,
+    val saleTotal: Double = 0.0,
+    val soldQty: Int = 0,
+    val cash: Double = 0.0,
+    val wechat: Double = 0.0,
+    val alipay: Double = 0.0,
+    val newCredit: Double = 0.0,
+    /** 今天收回的旧账（按收款方式分） */
+    val repayCash: Double = 0.0,
+    val repayWechat: Double = 0.0,
+    val repayAlipay: Double = 0.0,
+    val fillAmount: Double = 0.0,
+    val fillPaid: Double = 0.0,
+    val fillCredit: Double = 0.0,
+    val fullLeft: Int = 0,
+    val emptyLeft: Int = 0,
+    val atCustomer: Int = 0,
+    val debtTotal: Double = 0.0,
+    val debtCount: Int = 0,
+    /** 卖出去的瓶数按瓶种拆，例如「大瓶 15 · 小瓶 4」 */
+    val soldMix: String = "",
+    /** 这段时间拉回气站的满瓶合计 */
+    val fillInQty: Int = 0,
+    /** 这段时间拉去气站的空瓶合计 */
+    val fillOutQty: Int = 0
+) {
+    val repayTotal: Double get() = repayCash + repayWechat + repayAlipay
+}
+
+/** 某一天的经营数据，给首页 / 报表的趋势图用 */data class TrendPoint(
+    val dayStart: Long = 0L,
+    val total: Double = 0.0,
+    val paid: Double = 0.0,
+    val credit: Double = 0.0,
+    val repay: Double = 0.0,
+    /** 当天卖了几个瓶 */
+    val qty: Int = 0,
+    /** 当天卖的瓶按瓶种拆，例如「大瓶 3 · 小瓶 1」 */
+    val mix: String = ""
+)
+
+/** 一条充气记录 */
+data class FillRow(
+    val id: Long,
+    val ts: Long,
+    val station: String,
+    val amount: Double,
+    val paid: Double,
+    val credit: Double,
+    val note: String,
+    /** 摘要，例如「大瓶 充10 带2，小瓶 充3 带0」 */
+    val items: String
+)
+
+/** 客户用气排行的一行：一段时间内开了几单、几只、多少钱 */
+data class CustRank(
+    val customerId: Long,
+    val name: String,
+    val bills: Int,
+    val qty: Int,
+    val amount: Double,
+    val firstTs: Long,
+    val lastTs: Long,
+    val debt: Double = 0.0
+) {
+    /** 平均多少天来一次；只来过一次就是 0 */
+    val gapDays: Float
+        get() = if (bills > 1) ((lastTs - firstTs) / 86400000f) / (bills - 1) else 0f
+}
+
+/** 单个客户的全部用气情况，客户详情页顶部用 */
+data class CustStats(
+    val bills: Int = 0,
+    val qty: Int = 0,
+    val amount: Double = 0.0,
+    /** 开单时当场付掉的钱（现金+微信+支付宝） */
+    val paid: Double = 0.0,
+    /** 后来补交的欠款合计 */
+    val repaid: Double = 0.0,
+    val firstTs: Long = 0L,
+    val lastTs: Long = 0L,
+    /** 欠瓶还没退的空瓶 */
+    val bottles: Int = 0
+) {
+    val gapDays: Float
+        get() = if (bills > 1) ((lastTs - firstTs) / 86400000f) / (bills - 1) else 0f
+
+    /** 总共交到手上的钱：当场付 + 后来补 */
+    val totalIn: Double get() = paid + repaid
+}
+
+/** 一天算完账的现金结存：现金 / 微信 / 支付宝分开记，amount 是三者合计 */
+data class CashDay(
+    val day: Long,
+    val amount: Double,
+    val cash: Double,
+    val wechat: Double,
+    val alipay: Double,
+    val note: String,
+    val ts: Long
+)
+
+/** 一笔开销 */
+data class CashOut(
+    val id: Long,
+    val ts: Long,
+    val day: Long,
+    val amount: Double,
+    val note: String
+)
+
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 6) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE bottle_type(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                weight REAL NOT NULL DEFAULT 0,
+                sell_price REAL NOT NULL DEFAULT 0,
+                fill_price REAL NOT NULL DEFAULT 0,
+                sort INTEGER NOT NULL DEFAULT 0,
+                active INTEGER NOT NULL DEFAULT 1)"""
+        )
+        db.execSQL(
+            """CREATE TABLE customer(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE customer_phone(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                phone TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                sort INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE customer_addr(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                addr TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                lat REAL,
+                lng REAL,
+                sort INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE bill(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                ts INTEGER NOT NULL,
+                total REAL NOT NULL,
+                cash REAL NOT NULL DEFAULT 0,
+                wechat REAL NOT NULL DEFAULT 0,
+                alipay REAL NOT NULL DEFAULT 0,
+                credit REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '')"""
+        )
+        db.execSQL(
+            """CREATE TABLE bill_item(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bill_id INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                qty INTEGER NOT NULL,
+                unit_price REAL NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE empty_return(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                qty INTEGER NOT NULL,
+                ts INTEGER NOT NULL,
+                bill_id INTEGER)"""
+        )
+        db.execSQL(
+            """CREATE TABLE repay(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                ts INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                bill_id INTEGER,
+                way TEXT NOT NULL DEFAULT '')"""
+        )
+        db.execSQL(
+            """CREATE TABLE fill(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                station TEXT NOT NULL DEFAULT '',
+                amount REAL NOT NULL,
+                paid REAL NOT NULL DEFAULT 0,
+                credit REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '')"""
+        )
+        db.execSQL(
+            """CREATE TABLE fill_item(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fill_id INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                qty_in INTEGER NOT NULL DEFAULT 0,
+                qty_out INTEGER NOT NULL DEFAULT 0,
+                unit_price REAL NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE opening(
+                type_id INTEGER PRIMARY KEY,
+                full_qty INTEGER NOT NULL DEFAULT 0,
+                empty_qty INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE stock_adj(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                full_delta INTEGER NOT NULL DEFAULT 0,
+                empty_delta INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '')"""
+        )
+
+        db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('大瓶',15,95,68,0)")
+        db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('小瓶',5,45,32,1)")
+        createCashTables(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // v2：收款可以指定是哪一单收的（老库补一列，历史收款当成冲总欠款）
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE repay ADD COLUMN bill_id INTEGER")
+        }
+        // v3：收款要记收款方式，日报的现金/微信/支付宝才能和实收对上
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE repay ADD COLUMN way TEXT NOT NULL DEFAULT ''")
+        }
+        // v4：库存可以有新增（新买的瓶）和报废（锈穿、检测不合格、丢失）
+        if (oldVersion < 4) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS stock_adj(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts INTEGER NOT NULL,
+                    type_id INTEGER NOT NULL,
+                    full_delta INTEGER NOT NULL DEFAULT 0,
+                    empty_delta INTEGER NOT NULL DEFAULT 0,
+                    kind TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '')"""
+            )
+        }
+        // v5：记账单（每天手中现金 + 开销）
+        if (oldVersion < 5) createCashTables(db)
+        // v6：日结要按现金 / 微信 / 支付宝分开记，老记录整笔算现金
+        if (oldVersion < 6) {
+            listOf("cash", "wechat", "alipay").forEach { col ->
+                db.execSQL("ALTER TABLE cash_day ADD COLUMN $col REAL NOT NULL DEFAULT 0")
+            }
+            db.execSQL("UPDATE cash_day SET cash=amount WHERE cash=0 AND amount<>0")
+        }
+    }
+
+    /** 记账单的两张表：日结现金、每笔开销 */
+    private fun createCashTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS cash_day(
+                day INTEGER PRIMARY KEY,
+                amount REAL NOT NULL DEFAULT 0,
+                cash REAL NOT NULL DEFAULT 0,
+                wechat REAL NOT NULL DEFAULT 0,
+                alipay REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                ts INTEGER NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS cash_out(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                day INTEGER NOT NULL,
+                amount REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '')"""
+        )
+    }
+}

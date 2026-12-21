@@ -1,0 +1,529 @@
+package cn.zhangheng.shuqi.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.StockLine
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** 输入框配套的键盘：金额走小数点键盘，瓶数走纯数字，电话走拨号键盘 */
+val kMoney = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+val kInt = KeyboardOptions(keyboardType = KeyboardType.Number)
+val kPhone = KeyboardOptions(keyboardType = KeyboardType.Phone)
+
+fun money(v: Double): String =
+    if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.CHINA, "%.2f", v)
+
+fun money2(v: Double): String = String.format(Locale.CHINA, "%,.2f", v)
+
+fun moneyPlain(v: Double): String = String.format(Locale.CHINA, "%,.0f", v)
+
+fun dateTime(ts: Long): String = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(ts))
+
+fun timeOnly(ts: Long): String = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(ts))
+
+/** 记录行上的时间：今天的写「今天 14:59」，往前的一律带日期，免得不知道是哪天 */
+fun dayTime(ts: Long): String {
+    val cal = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    return if (ts >= cal.timeInMillis) "今天 ${timeOnly(ts)}" else dateTime(ts)
+}
+
+fun todayLabel(): String = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
+
+/** 日期检索里显示的「12/20」 */
+fun mdText(ts: Long?): String =
+    if (ts == null) "未选" else SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))
+
+@Composable
+fun AppBar(
+    title: String,
+    subtitle: String? = null,
+    back: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    color: Color = Blue,
+    action: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(color)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (back) {
+            Text(
+                "‹",
+                color = Color.White,
+                fontSize = 26.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onBack?.invoke() }
+                    .padding(horizontal = 8.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            }
+        }
+        if (action != null) {
+            Text(
+                action,
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onAction?.invoke() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun CardBox(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(14.dp),
+        shadowElevation = 1.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+    ) {
+        Column(Modifier.padding(14.dp), content = content)
+    }
+}
+
+@Composable
+fun SectionTitle(title: String, right: String? = null, onRight: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkDark)
+        if (right != null) {
+            Text(
+                right,
+                fontSize = 11.sp,
+                color = Blue,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onRight?.invoke() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 数量步进器：− / 数字 / ＋。中间的数字可以直接点进去手输，
+ * 买 10 瓶不用连点 10 下加号。
+ */
+@Composable
+fun Stepper(value: Int, min: Int = 0, max: Int = 999, unit: String = "", onChange: (Int) -> Unit) {
+    NumField(value = value, min = min, max = max, unit = unit, onChange = onChange)
+}
+
+/**
+ * 可手输的数字框：− / 输入框 / ＋。手输和点按都能改，给「收回空瓶」这类
+ * 数量用，避免只能一格一格点、或者被上限卡住改不了。
+ */
+@Composable
+fun NumField(
+    value: Int,
+    min: Int = 0,
+    max: Int = 999,
+    unit: String = "",
+    modifier: Modifier = Modifier,
+    onChange: (Int) -> Unit
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFFF7F9FC))
+            .height(36.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(width = 30.dp, height = 36.dp)
+                .clickable { if (value > min) onChange(value - 1) },
+            contentAlignment = Alignment.Center
+        ) { Text("−", color = Blue, fontSize = 17.sp) }
+        Row(
+            Modifier.width(if (unit.isEmpty()) 44.dp else 56.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(36.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // 值为 0 时输入框是空的，垫一个浅色 0 当占位，点一下就能输
+                if (value == 0) {
+                    Text("0", fontSize = 14.sp, color = Sub.copy(alpha = 0.6f), fontWeight = FontWeight.Bold)
+                }
+                BasicTextField(
+                    value = if (value == 0) "" else "$value",
+                    onValueChange = { s ->
+                        val digits = s.filter { it.isDigit() }.take(3)
+                        if (digits.isEmpty()) {
+                            onChange(min.coerceAtLeast(0))
+                        } else {
+                            val n = digits.toIntOrNull() ?: 0
+                            onChange(n.coerceIn(min, max))
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark,
+                        textAlign = TextAlign.Center
+                    ),
+                    cursorBrush = SolidColor(Blue),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (unit.isNotEmpty()) {
+                Text(
+                    unit,
+                    fontSize = 10.5.sp,
+                    color = Sub,
+                    modifier = Modifier.padding(end = 7.dp)
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(width = 30.dp, height = 36.dp)
+                .clickable { if (value < max) onChange(value + 1) },
+            contentAlignment = Alignment.Center
+        ) { Text("＋", color = Blue, fontSize = 15.sp) }
+    }
+}
+
+@Composable
+fun Tag(text: String, color: Color = Ink2, bg: Color = Color(0xFFF1F3F7)) {
+    Text(
+        text,
+        fontSize = 10.5.sp,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+/** 报表顶部的标签页：选中蓝底白字，后面可带当天条数 */
+@Composable
+fun ReportTab(
+    label: String,
+    badge: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Blue else Color(0xFFF3F5F9))
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) Color.White else Ink2
+            )
+            if (badge.isNotEmpty() && badge != "0") {
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    badge,
+                    fontSize = 9.5.sp,
+                    color = if (selected) Color.White.copy(alpha = 0.9f) else Sub
+                )
+            }
+        }
+    }
+}
+
+/** 分类检索用的筛选项：选中蓝底白字，count >= 0 时后面带条数 */
+@Composable
+fun FilterChip(
+    label: String,
+    count: Int = -1,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        if (count >= 0) "$label $count" else label,
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        color = if (selected) Color.White else Ink2,
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) Blue else Color(0xFFF1F3F7))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+fun KV(key: String, value: String, valueColor: Color = InkDark) {
+    Column {
+        Text(key, fontSize = 11.sp, color = Sub)
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = valueColor)
+    }
+}
+
+@Composable
+fun Divider() {    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(LineColor)
+    )
+}
+
+/**
+ * 像 QQ 聊天一样左滑露出红色「删除」，再点一下才真的删。
+ * 内容自己带白底，否则会透出后面的红色。
+ */
+@Composable
+fun SwipeDelete(
+    modifier: Modifier = Modifier,
+    actionText: String = "删除",
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val actionPx = with(density) { 76.dp.toPx() }
+    val off = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    Box(modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Danger),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Box(
+                Modifier
+                    .width(76.dp)
+                    .fillMaxHeight()
+                    .clickable {
+                        scope.launch { off.animateTo(0f) }
+                        onDelete()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    actionText,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Box(
+            Modifier
+                .offset { IntOffset(off.value.roundToInt(), 0) }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                off.animateTo(if (off.value < -actionPx / 2) -actionPx else 0f)
+                            }
+                        },
+                        onDragCancel = { scope.launch { off.animateTo(0f) } }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            off.snapTo((off.value + dragAmount).coerceIn(-actionPx, 0f))
+                        }
+                    }
+                }
+        ) { content() }
+    }
+}
+
+/**
+ * 库存详情弹窗：点工作台 / 报表里的瓶数小字弹出来，按瓶种看清满瓶、空瓶、欠瓶各多少。
+ */
+@Composable
+fun StockDetailDialog(lines: List<StockLine>, onDismiss: () -> Unit) {
+    val full = lines.sumOf { it.full }
+    val empty = lines.sumOf { it.empty }
+    val atCust = lines.sumOf { it.atCustomer }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("库存详情", fontSize = 16.sp) },
+        text = {
+            Column {
+                Text(
+                    "满瓶 $full 只　空瓶 $empty 只　欠瓶 $atCust 只",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = InkDark
+                )
+                Spacer(Modifier.height(8.dp))
+                Divider()
+                lines.forEach { l ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                l.type.name,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark
+                            )
+                            Text(
+                                "满 ${l.full} 只　空 ${l.empty} 只" +
+                                    if (l.atCustomer > 0) "　欠瓶 ${l.atCustomer} 只" else "",
+                                fontSize = 11.sp,
+                                color = Sub
+                            )
+                        }
+                        Text(
+                            "共 ${l.full + l.empty + l.atCustomer} 只",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Blue
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "满瓶在自己手里、空瓶待充，欠瓶是客户手上还没还的。数字实时，跟着开单、充气、退瓶一起变。",
+                    fontSize = 10.5.sp,
+                    color = Sub,
+                    lineHeight = 16.sp
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } }
+    )
+}
+
+@Composable
+fun Hint(text: String, color: Color = Warn, bg: Color = WarnSoft) {
+    Text(
+        text,
+        fontSize = 11.5.sp,
+        color = color,
+        lineHeight = 17.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+    )
+}
+
+/**
+ * 页面滑长了，右下角浮出一个「回顶部」。
+ * 放在 Box 里用，自己给 modifier 里的 align(BottomEnd)：
+ *   Box { 内容 ; BackToTopButton(sc, Modifier.align(Alignment.BottomEnd)) }
+ */
+@Composable
+fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshold: Int = 600) {
+    // scope 必须在条件判断之前拿：一旦滑过阈值就提前 return，按钮离开组合，
+    // scope 会被取消，正在跑的回顶动画就停在半路（到不了第一条）。
+    val scope = rememberCoroutineScope()
+    var going by remember { mutableStateOf(false) }
+    if (!going && scroll.value <= threshold) return
+    Row(
+        modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Blue)
+            .clickable {
+                if (going) return@clickable
+                going = true
+                scope.launch {
+                    try {
+                        scroll.animateScrollTo(0)
+                        if (scroll.value != 0) scroll.scrollTo(0)
+                    } finally {
+                        going = false
+                    }
+                }
+            }
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("↑", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(4.dp))
+        Text("顶部", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+    }
+}

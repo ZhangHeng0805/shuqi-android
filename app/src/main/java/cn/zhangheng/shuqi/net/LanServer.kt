@@ -1,0 +1,155 @@
+package cn.zhangheng.shuqi.net
+
+import java.io.BufferedOutputStream
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Locale
+
+/**
+ * 局域网里给另一台手机发备份用的极简 HTTP 服务。
+ * 只认一个地址：GET /b?t=TOKEN&k=KEY ，别的一律 404。
+ * 起在随机端口上，token 每次现生成；payload 已用 KEY 加密，
+ * 就算别人在同一 Wi-Fi 里抓包，拿到的也是密文。
+ * 而且只服务一次：数据发出去就自动停，想再发得重新开。
+ */
+class LanServer(private val payload: () -> String, private val key: String = "") {
+
+    private var server: ServerSocket? = null
+    private var thread: Thread? = null
+    private var running = false
+
+    var port: Int = 0
+        private set
+    var token: String = ""
+        private set
+
+    fun start(onEvent: (String) -> Unit): String? {
+        stop()
+        val ip0 = localIp() ?: return null
+        this.ip = ip0
+        return try {
+            val ss = ServerSocket(0)
+            server = ss
+            port = ss.localPort
+            token = (1..6).map { "abcdefghijkmnpqrstuvwxyz23456789".random() }.joinToString("")
+            running = true
+            thread = Thread({
+                while (running) {
+                    val client = try {
+                        ss.accept()
+                    } catch (e: Exception) {
+                        break
+                    }
+                    try {
+                        handle(client, onEvent)
+                    } catch (e: Exception) {
+                        onEvent("有人连上来但没读完：${e.message ?: ""}")
+                    } finally {
+                        try {
+                            client.close()
+                        } catch (e: Exception) {
+                        }
+                    }
+                }
+            }, "lan-sync").apply { isDaemon = true; start() }
+            ip
+        } catch (e: Exception) {
+            onEvent("开不了服务：${e.message ?: e.javaClass.simpleName}（看看是不是手机热点/路由器隔离）")
+            null
+        }
+    }
+
+    fun stop() {
+        running = false
+        try {
+            server?.close()
+        } catch (e: Exception) {
+        }
+        server = null
+        thread = null
+    }
+
+    val url: String
+        get() = "http://$ip:$port/b?t=$token" + if (key.isBlank()) "" else "&k=$key"
+
+    var ip: String = ""
+
+    private fun handle(client: Socket, onEvent: (String) -> Unit) {
+        client.soTimeout = 6000
+        val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.ISO_8859_1))
+        val first = reader.readLine() ?: return
+        // "GET /b?t=xxx HTTP/1.1"
+        val parts = first.split(" ")
+        val path = parts.getOrNull(1) ?: return
+        val remote = client.inetAddress?.hostAddress ?: "对方"
+        val ok = path.startsWith("/b") && path.contains("t=$token") &&
+            (key.isBlank() || path.contains("k=$key"))
+
+        if (!ok) {
+            write(client, 404, "{\"error\":\"not found\"}")
+            onEvent("$remote 连上来了，但地址/token 不对，已经拒绝")
+            return
+        }
+        val body = payload()
+        write(client, 200, body)
+        onEvent("已经把备份发给 $remote，客机那边点「合并导入」就行")
+        // 只发一次：发完就关，别让服务一直开着等人来取
+        running = false
+        try {
+            server?.close()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun write(client: Socket, code: Int, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val head = buildString {
+            append("HTTP/1.1 $code OK\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ${bytes.size}\r\n")
+            append("Connection: close\r\n")
+            append("\r\n")
+        }
+        BufferedOutputStream(client.getOutputStream()).use { out ->
+            out.write(head.toByteArray(Charsets.ISO_8859_1))
+            out.write(bytes)
+            out.flush()
+        }
+    }
+
+    companion object {
+        /** 取当前 Wi-Fi 的 IPv4；多个网卡时优先 192.168 / 10. / 172.16-31。 */
+        fun localIp(): String? {
+            val all = mutableListOf<String>()
+            try {
+                for (nic in NetworkInterface.getNetworkInterfaces()) {
+                    if (!nic.isUp || nic.isLoopback) continue
+                    for (addr in nic.inetAddresses) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val h = addr.hostAddress ?: continue
+                            if (h.startsWith("169.254.")) continue
+                            all += h
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                return null
+            }
+            if (all.isEmpty()) return null
+            return all.firstOrNull { it.startsWith("192.168.") }
+                ?: all.firstOrNull { it.startsWith("10.") }
+                ?: all.firstOrNull {
+                    it.startsWith("172.") && (16..31).contains(
+                        it.split(".").getOrNull(1)?.toIntOrNull() ?: 0
+                    )
+                }
+                ?: all.first()
+        }
+
+        fun formatHost(ip: String, port: Int) = String.format(Locale.CHINA, "%s:%d", ip, port)
+    }
+}

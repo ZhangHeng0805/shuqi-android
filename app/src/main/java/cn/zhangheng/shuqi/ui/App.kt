@@ -1,0 +1,314 @@
+package cn.zhangheng.shuqi.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.Repo
+
+sealed interface Route {
+    data object Home : Route
+    data object Customers : Route
+    data object Pick : Route
+    data class Edit(val id: Long?) : Route
+    data class Detail(val id: Long) : Route
+    data class Bill(val customerId: Long, val billId: Long? = null) : Route
+    data object Fill : Route
+    data object Stock : Route
+    /** tab 不为空时，进报表直接落到那一页（比如工作台「最近开单 · 全部」） */
+    data class Report(val tab: String? = null) : Route
+    data object Types : Route
+    data object Backup : Route
+    data object Cash : Route
+    data object Sync : Route
+    data class Nav(val lat: Double, val lng: Double, val name: String) : Route
+}
+
+@Composable
+fun App() {
+    val ctx = LocalContext.current
+    Repo.init(ctx)
+
+    val stack = remember { mutableStateListOf<Route>(Route.Home) }
+    var rev by remember { mutableIntStateOf(0) }
+    // 报表页的标签和筛选放这一层，退出去再进来还是原来那一页
+    val reportUi = remember { ReportUi() }
+
+    val go: (Route) -> Unit = { r -> stack.add(r) }
+    val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    val tab: (Route) -> Unit = { r -> stack.clear(); stack.add(r) }
+    val refresh: () -> Unit = { rev++ }
+
+    val route = stack.last()
+    val showTabs = route is Route.Home || route is Route.Customers ||
+        route is Route.Fill || route is Route.Report
+
+    // 通知点进来：直接打开对应客户
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val id = cn.zhangheng.shuqi.util.CallWatch.openCustomerId
+        if (id > 0L) {
+            cn.zhangheng.shuqi.util.CallWatch.openCustomerId = 0L
+            stack.clear()
+            stack.add(Route.Home)
+            stack.add(Route.Detail(id))
+        }
+    }
+
+    // 老客户来电：弹窗提示欠款 / 欠瓶
+    cn.zhangheng.shuqi.util.CallWatch.hit?.let { h ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { cn.zhangheng.shuqi.util.CallWatch.hit = null },
+            title = { Text("${h.name} 来电话了", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        buildString {
+                            append("号码 ${h.number}")
+                            if (h.debt > 0.001) append("　欠款 ¥${"%.2f".format(h.debt)}")
+                            if (h.bottles > 0) append("　欠瓶 ${h.bottles} 只")
+                        },
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "上次开单",
+                        fontSize = 11.sp,
+                        color = Sub
+                    )
+                    Text(h.lastText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("接完可以顺手记一笔收款或开单。", fontSize = 11.5.sp, color = Sub)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    cn.zhangheng.shuqi.util.CallWatch.hit = null
+                    stack.clear()
+                    stack.add(Route.Home)
+                    stack.add(Route.Detail(h.customerId))
+                }) { Text("看客户") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    cn.zhangheng.shuqi.util.CallWatch.hit = null
+                }) { Text("知道了") }
+            }
+        )
+    }
+
+    val activity = ctx as? android.app.Activity
+    var lastBackAt by remember { mutableLongStateOf(0L) }
+
+    // 系统返回键：先回上一页 → 再回到工作台 → 首页连按两次才退出
+    BackHandler {
+        when {
+            stack.size > 1 -> back()
+            route != Route.Home -> tab(Route.Home)
+            else -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastBackAt < 2000) {
+                    activity?.finish()
+                } else {
+                    lastBackAt = now
+                    toast(ctx, "再按一次退出送气助手")
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(BgColor)
+            .statusBarsPadding()
+    ) {
+        Box(Modifier.weight(1f)) {
+            key(rev, route) {
+                when (val r = route) {
+                    is Route.Home -> HomeScreen(go)
+
+                    is Route.Customers -> CustomersScreen(
+                        pickMode = false,
+                        onOpen = { go(Route.Detail(it)) },
+                        onNew = { go(Route.Edit(null)) },
+                        onPick = { go(Route.Bill(it)) },
+                        onBack = { back() }
+                    )
+
+                    is Route.Pick -> CustomersScreen(
+                        pickMode = true,
+                        onOpen = { go(Route.Bill(it)) },
+                        onNew = { go(Route.Edit(null)) },
+                        onPick = { go(Route.Bill(it)) },
+                        onBack = { back() }
+                    )
+
+                    is Route.Edit -> CustomerEditScreen(
+                        customerId = r.id,
+                        onSaved = { id ->
+                            refresh()
+                            stack.removeLastOrNull()
+                            go(Route.Detail(id))
+                        },
+                        onBack = { back() }
+                    )
+
+                    is Route.Detail -> CustomerDetailScreen(
+                        customerId = r.id,
+                        onNav = go,
+                        onChanged = refresh,
+                        onBack = { back() }
+                    )
+
+                    is Route.Bill -> BillScreen(
+                        customerId = r.customerId,
+                        billId = r.billId,
+                        onSaved = {
+                            refresh()
+                            toast(ctx, if (r.billId == null) "已保存这一单" else "已改好这一单")
+                            back()
+                            // 从「选客户」进来时，回到客户详情，别退到选客户页
+                            val prev = stack.last()
+                            if (prev is Route.Pick || prev is Route.Customers) {
+                                stack.removeAt(stack.lastIndex)
+                                go(Route.Detail(r.customerId))
+                            }
+                        },
+                        onBack = { back() }
+                    )
+
+                    is Route.Fill -> FillScreen(
+                        onSaved = {
+                            refresh()
+                            toast(ctx, "充气已记下")
+                        },
+                        onBack = { back() }
+                    )
+
+                    is Route.Stock -> StockScreen(onNav = go, onBack = { back() })
+
+                    is Route.Cash -> CashScreen(onBack = { back() })
+
+                    is Route.Report -> {
+                        val wantTab = r.tab
+                        if (wantTab != null) {
+                            androidx.compose.runtime.LaunchedEffect(wantTab) {
+                                reportUi.tab.value = wantTab
+                            }
+                        }
+                        ReportScreen(onNav = go, onBack = { back() }, ui = reportUi)
+                    }
+
+                    is Route.Types -> TypesScreen(onBack = { back() })
+
+                    is Route.Backup -> BackupScreen(
+                        onChanged = refresh,
+                        onSync = { go(Route.Sync) },
+                        onBack = { back() }
+                    )
+
+                    is Route.Sync -> SyncScreen(onChanged = refresh, onBack = { back() })
+
+                    is Route.Nav -> NavScreen(
+                        lat = r.lat,
+                        lng = r.lng,
+                        name = r.name,
+                        onBack = { back() }
+                    )
+                }
+            }
+        }
+        if (showTabs) {
+            BottomBar(route) { tab(it) }
+        }
+    }
+}
+
+private fun MutableList<Route>.removeLastOrNull() {
+    if (isNotEmpty()) removeAt(lastIndex)
+}
+
+private fun toast(ctx: android.content.Context, msg: String) {
+    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+private fun BottomBar(route: Route, onTab: (Route) -> Unit) {
+    val items = listOf(
+        Triple("工作台", "◉", Route.Home),
+        Triple("客户", "☰", Route.Customers),
+        Triple("充气", "◍", Route.Fill),
+        Triple("报表", "▤", Route.Report())
+    )
+
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(LineColor)
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .navigationBarsPadding()
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { (label, icon, r) ->
+                val sel = route == r
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onTab(r) }
+                        .padding(horizontal = 18.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        icon,
+                        fontSize = 15.sp,
+                        color = if (sel) Blue else Sub,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        label,
+                        fontSize = 10.5.sp,
+                        color = if (sel) Blue else Sub,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}

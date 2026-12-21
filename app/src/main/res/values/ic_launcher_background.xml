@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 图标底色：和品牌主色 #2563EB 同一色系，偏深一点让小尺寸更实 -->
+    <color name="ic_launcher_background">#1B4FD6</color>
+</resources>
