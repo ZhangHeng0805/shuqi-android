@@ -3,6 +3,7 @@ package cn.zhangheng.shuqi.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -474,6 +475,7 @@ private fun SmallKV(key: String, value: String, valueColor: Color = InkDark) {
 
 // ---------------- 客户列表 ----------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CustomersScreen(
     pickMode: Boolean,
@@ -483,6 +485,7 @@ fun CustomersScreen(
     onBack: () -> Unit,
     ui: CustomersUi = remember { CustomersUi() }
 ) {
+
     var q by ui.q
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
@@ -497,8 +500,7 @@ fun CustomersScreen(
         AppBar(
             title = if (pickMode) "选客户开单" else "客户",
             subtitle = when {
-                pickMode -> "点客户直接开单"
-                openDebt.isEmpty() -> "共 ${list.size} 户"
+                openDebt.isEmpty() -> if (pickMode) "点客户直接开单" else "共 ${list.size} 户"
                 else -> "共 ${list.size} 户 · ${openDebt.size} 户未结算"
             },
             // 客户是底部标签页，返回箭头没地方去；只有进来挑客户时才留
@@ -547,7 +549,7 @@ fun CustomersScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (openDebt.isNotEmpty()) {
-                    item(key = "h-open") {
+                    stickyHeader(key = "h-open") {
                         LetterHead(
                             "未结算",
                             "${openDebt.size} 户 · 共欠 ¥${money2(openDebt.sumOf { it.debt })}"
@@ -558,7 +560,7 @@ fun CustomersScreen(
                     }
                 }
                 groups.forEach { (ch, rows) ->
-                    item(key = "h-$ch") {
+                    stickyHeader(key = "h-$ch") {
                         LetterHead(
                             if (ch == Pinyin.OTHER) "其他" else ch.toString(),
                             if (ch == Pinyin.OTHER) "${rows.size} 户 · 名字不是汉字开头" else "${rows.size} 户"
@@ -664,7 +666,9 @@ private fun LetterHead(title: String, hint: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 2.dp, top = 4.dp),
+            // 字母条是吸顶的，底色要跟页面一致，不然卡片会从字后面透出来
+            .background(BgColor)
+            .padding(start = 2.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Blue)
