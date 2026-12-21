@@ -1,19 +1,27 @@
 package cn.zhangheng.shuqi.util
 
+import android.icu.text.Transliterator
 import java.nio.charset.Charset
 
 /**
  * 取名字的首字母，用来做手机通讯录那种 A–Z 分组。
  *
- * 思路是 GB2312 一级汉字本身按拼音排序，只要拿字的编码去比每个声母的起始码就知道归属，
- * 所以不用引第三方拼音库。多音字（比如「长」「重」）会按字库默认读音归类，
- * 客户店名这种场景够用；认不出来的数字、符号、生僻字统一归到 '#'。
+ * 汉字转拼音优先用系统自带的 ICU（android.icu，API 29 起就有），
+ * 它认识全部汉字，包括「焖」「崮」这类二级汉字和生僻姓。
+ * 万一 ICU 拿不到（个别精简系统），退回 GB2312 一级汉字的编码区间判断：
+ * 一级汉字本身按拼音排序，比编码就知道声母，代价是二级汉字会认不出来。
+ * 数字、符号、认不出的统一归到 '#'，排在最后。
  */
 object Pinyin {
 
     private val GBK: Charset = Charset.forName("GBK")
 
-    // 和下面 letters 一一对应：每个声母在 GB2312 里的首个汉字编码
+    // ICU 的汉字转拼音表，花一次钱，之后复用
+    private val hanToLatin: Transliterator? by lazy {
+        runCatching { Transliterator.getInstance("Han-Latin") }.getOrNull()
+    }
+
+    // 和下面 LETTERS 一一对应：每个声母在 GB2312 里的首个汉字编码（仅一级汉字有效）
     private val bounds = intArrayOf(
         0xB0A1, // A
         0xB0C5, // B
@@ -42,15 +50,29 @@ object Pinyin {
 
     private const val LETTERS = "ABCDEFGHJKLMNOPQRSTWXYZ"
 
-    /** 普通字母以外，放最后的兜底分组 */
+    /** 不是字母开头的，放最后的兜底分组 */
     const val OTHER: Char = '#'
 
     /** 首字母；空名字返回 '#' */
     fun initial(name: String): Char {
-        val c = name.trim().firstOrNull() ?: return OTHER
-        if (c in 'a'..'z') return c.uppercaseChar()
-        if (c in 'A'..'Z') return c
-        if (c in '0'..'9') return OTHER
+        val head = name.trim().firstOrNull() ?: return OTHER
+        if (head in 'a'..'z') return head.uppercaseChar()
+        if (head in 'A'..'Z') return head
+        if (head in '0'..'9') return OTHER
+        icuInitial(head)?.let { return it }
+        return gbInitial(head)
+    }
+
+    /** ICU 结果形如「mèn」「cháng」，取第一个字母 */
+    private fun icuInitial(c: Char): Char? {
+        val py = runCatching { hanToLatin?.transliterate(c.toString()) }.getOrNull()
+        if (py.isNullOrBlank()) return null
+        val first = py.firstOrNull { it in 'a'..'z' || it in 'A'..'Z' } ?: return null
+        return first.uppercaseChar()
+    }
+
+    /** 兜底：GB2312 一级汉字按编码区间推声母 */
+    private fun gbInitial(c: Char): Char {
         val b = c.toString().toByteArray(GBK)
         if (b.size != 2) return OTHER
         val code = ((b[0].toInt() and 0xFF) shl 8) or (b[1].toInt() and 0xFF)

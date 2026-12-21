@@ -564,7 +564,7 @@ fun CustomersScreen(
                     stickyHeader(key = "h-$ch") {
                         LetterHead(
                             if (ch == Pinyin.OTHER) "其他" else ch.toString(),
-                            if (ch == Pinyin.OTHER) "${rows.size} 户 · 名字不是汉字开头" else "${rows.size} 户"
+                            if (ch == Pinyin.OTHER) "${rows.size} 户 · 拼音认不出来，暂时放这" else "${rows.size} 户"
                         )
                     }
                     items(rows, key = { "c${it.id}" }) { c ->
@@ -659,13 +659,19 @@ private val nameCollator: Collator = Collator.getInstance(Locale.CHINA)
 
 /** 按首字母分段，段内按拼音排；没认出来的归到「其他」放最后 */
 private fun byInitial(list: List<CustomerBrief>): List<Pair<Char, List<CustomerBrief>>> {
-    val cmp = Comparator<CustomerBrief> { a, b ->
-        var r = Pinyin.sortKey(a.name).compareTo(Pinyin.sortKey(b.name))
-        if (r == 0) r = nameCollator.compare(a.name, b.name)
-        if (r == 0) r = a.id.compareTo(b.id)
+    // 每家只算一次首字母（转拼音不算便宜），再按 首字母 → 拼音 → id 排
+    val keyed = list.map { it to Pinyin.initial(it.name) }
+    val sorted = keyed.sortedWith { a, b ->
+        val ka = if (a.second == Pinyin.OTHER) "ZZZ#" else a.second.toString()
+        val kb = if (b.second == Pinyin.OTHER) "ZZZ#" else b.second.toString()
+        var r = ka.compareTo(kb)
+        if (r == 0) r = nameCollator.compare(a.first.name, b.first.name)
+        if (r == 0) r = a.first.id.compareTo(b.first.id)
         r
     }
-    return list.sortedWith(cmp).groupBy { Pinyin.initial(it.name) }.toList()
+    return sorted.map { it.first to it.second }
+        .groupBy({ it.second }, { it.first })
+        .toList()
 }
 
 @Composable
