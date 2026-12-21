@@ -587,7 +587,9 @@ fun CustomersScreen(
                     .padding(vertical = 6.dp, horizontal = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                (listOf(OPEN_KEY) + ALPHABET).forEach { key ->
+                // 注意别写成 listOf(OPEN_KEY) + ALPHABET：String 会被当成一整个元素，
+                // 结果整串字母挤在一行横着显示，要逐字母拆开
+                (listOf(OPEN_KEY) + ALPHABET.map { it.toString() }).forEach { key ->
                     val at = jump[key]
                     Text(
                         key,
