@@ -61,6 +61,11 @@ fun App() {
     var rev by remember { mutableIntStateOf(0) }
     // 报表页的标签和筛选放这一层，退出去再进来还是原来那一页
     val reportUi = remember { ReportUi() }
+    // 工作台 / 客户列表的滚动位置也放这一层，点进详情再返回不跳回顶部
+    val homeUi = remember { HomeUi() }
+    val customersUi = remember { CustomersUi() }
+    // 进来挑客户开单时是另一条链路，单独记自己的滚动位置
+    val pickUi = remember { CustomersUi() }
 
     val go: (Route) -> Unit = { r -> stack.add(r) }
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
@@ -153,14 +158,15 @@ fun App() {
         Box(Modifier.weight(1f)) {
             key(rev, route) {
                 when (val r = route) {
-                    is Route.Home -> HomeScreen(go)
+                    is Route.Home -> HomeScreen(go, homeUi)
 
                     is Route.Customers -> CustomersScreen(
                         pickMode = false,
                         onOpen = { go(Route.Detail(it)) },
                         onNew = { go(Route.Edit(null)) },
                         onPick = { go(Route.Bill(it)) },
-                        onBack = { back() }
+                        onBack = { back() },
+                        ui = customersUi
                     )
 
                     is Route.Pick -> CustomersScreen(
@@ -168,7 +174,8 @@ fun App() {
                         onOpen = { go(Route.Bill(it)) },
                         onNew = { go(Route.Edit(null)) },
                         onPick = { go(Route.Bill(it)) },
-                        onBack = { back() }
+                        onBack = { back() },
+                        ui = pickUi
                     )
 
                     is Route.Edit -> CustomerEditScreen(

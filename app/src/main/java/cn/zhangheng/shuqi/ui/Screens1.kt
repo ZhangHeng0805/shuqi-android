@@ -54,8 +54,21 @@ import cn.zhangheng.shuqi.util.CallWatch
 import cn.zhangheng.shuqi.util.Contacts
 import cn.zhangheng.shuqi.util.Loc
 
+/**
+ * 工作台和客户列表的滚动位置、客户搜索词放在组合外面。
+ * 这样点进客户详情、开单页再退回来，还停在刚才那一页，不会跳回顶部。
+ */
+class HomeUi {
+    val scroll = ScrollState(0)
+}
+
+class CustomersUi {
+    val q = mutableStateOf("")
+    val scroll = ScrollState(0)
+}
+
 @Composable
-fun HomeScreen(onNav: (Route) -> Unit) {
+fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
     val rep = remember { Repo.report() }
     val stock = remember { Repo.stock() }
     val recent = remember { Repo.bills(null, 3) }
@@ -101,7 +114,7 @@ fun HomeScreen(onNav: (Route) -> Unit) {
         }
     }
 
-    val homeScroll = rememberScrollState()
+    val homeScroll = ui.scroll
     Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
@@ -457,9 +470,10 @@ fun CustomersScreen(
     onOpen: (Long) -> Unit,
     onNew: () -> Unit,
     onPick: (Long) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    ui: CustomersUi = remember { CustomersUi() }
 ) {
-    var q by remember { mutableStateOf("") }
+    var q by ui.q
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
     val list = remember(q, rev) { Repo.customers(q) }
@@ -486,7 +500,7 @@ fun CustomersScreen(
             )
         }
         Box(Modifier.weight(1f)) {
-        val listScroll = rememberScrollState()
+        val listScroll = ui.scroll
         Column(
             Modifier
                 .fillMaxSize()
