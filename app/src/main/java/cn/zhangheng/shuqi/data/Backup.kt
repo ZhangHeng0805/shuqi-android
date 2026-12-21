@@ -27,16 +27,18 @@ object Backup {
         REPAYS -> "收款还款记录"
         FILLS -> "充气记录"
         CASH -> "记账单（日结现金 / 开销）"
+        STOCK -> "库存（期初 + 调整）"
         else -> "期初库存"
     }
 
     fun note(k: String): String = when (k) {
         TYPES -> "重量、售价、充气价、启用状态"
         CUSTOMERS -> "所有联系方式、地址坐标、备注"
-        BILLS -> "每单瓶数、成交单价、付款、挂账"
+        BILLS -> "每单瓶数、成交单价、付款、挂账、备注，以及单独收回的空瓶"
         REPAYS -> "客户还的钱"
         FILLS -> "去气站充了多少、花了多少"
         CASH -> "每天算完账手里多少钱、花了多少"
+        STOCK -> "开始时的满瓶/空瓶，加上后来加瓶、报废的调整"
         else -> "开始用 App 时手填的满瓶/空瓶"
     }
 
@@ -50,7 +52,9 @@ object Backup {
             BILLS to one("SELECT COUNT(*) FROM bill"),
             REPAYS to one("SELECT COUNT(*) FROM repay"),
             FILLS to one("SELECT COUNT(*) FROM fill"),
-            STOCK to one("SELECT COUNT(*) FROM opening WHERE full_qty>0 OR empty_qty>0"),
+            // 期初和调整记录都算库存这一类，否则只有调整、没填期初时这里会显示 0 项
+            STOCK to one("SELECT COUNT(*) FROM opening WHERE full_qty>0 OR empty_qty>0") +
+                one("SELECT COUNT(*) FROM stock_adj"),
             CASH to one("SELECT COUNT(*) FROM cash_day") + one("SELECT COUNT(*) FROM cash_out")
         )
     }
@@ -63,6 +67,7 @@ object Backup {
         REPAYS -> "收款"
         FILLS -> "充气"
         CASH -> "记账"
+        STOCK -> "库存"
         else -> "期初"
     }
 
@@ -106,7 +111,9 @@ object Backup {
 
         val full = n("SELECT COALESCE(SUM(full_qty),0) FROM opening")
         val empty = n("SELECT COALESCE(SUM(empty_qty),0) FROM opening")
-        out[STOCK] = if (full + empty == 0L) "" else "满 $full · 空 $empty"
+        val adjs = n("SELECT COUNT(*) FROM stock_adj")
+        out[STOCK] = if (full + empty + adjs == 0L) "" else
+            "满 $full · 空 $empty" + (if (adjs > 0) " · 调整 $adjs 次" else "")
 
         val cashDays = n("SELECT COUNT(*) FROM cash_day")
         val cashSpend = money("SELECT COALESCE(SUM(amount),0) FROM cash_out")
@@ -243,6 +250,28 @@ object Backup {
                 }
             }
             root.put("bills", arr)
+
+            // 客户详情里单独「收回空瓶」不挂在某一张单上（bill_id 为空），
+            // 之前只导挂在单下面的空瓶，这部分会丢，对面算出来的客户欠瓶就偏多
+            val lone = JSONArray()
+            db.rawQuery(
+                """SELECT c.name,t.name,e.qty,e.ts FROM empty_return e
+                   JOIN customer c ON c.id=e.customer_id
+                   JOIN bottle_type t ON t.id=e.type_id
+                   WHERE e.bill_id IS NULL ORDER BY e.ts,e.id""",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    lone.put(
+                        JSONObject()
+                            .put("customer", c.getString(0))
+                            .put("type", c.getString(1))
+                            .put("qty", c.getInt(2))
+                            .put("ts", c.getLong(3))
+                    )
+                }
+            }
+            root.put("emptyReturns", lone)
         }
 
         if (scope.contains(REPAYS)) {
@@ -321,6 +350,27 @@ object Backup {
                 }
             }
             root.put("openings", arr)
+
+            // 库存调整（买新瓶、报废）也算库存，之前只导期初，同步过去两边的库存对不上
+            val adjs = JSONArray()
+            db.rawQuery(
+                """SELECT t.name,a.ts,a.full_delta,a.empty_delta,a.kind,a.note FROM stock_adj a
+                   JOIN bottle_type t ON t.id=a.type_id ORDER BY a.ts,a.id""",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    adjs.put(
+                        JSONObject()
+                            .put("type", c.getString(0))
+                            .put("ts", c.getLong(1))
+                            .put("full", c.getInt(2))
+                            .put("empty", c.getInt(3))
+                            .put("kind", c.getString(4))
+                            .put("note", c.getString(5))
+                    )
+                }
+            }
+            root.put("stockAdjs", adjs)
         }
 
         if (scope.contains(CASH)) {
@@ -401,7 +451,9 @@ object Backup {
         val fills: Int = 0,
         val openings: Int = 0,
         val skipped: Int = 0,
-        val cash: Int = 0
+        val cash: Int = 0,
+        /** 导入的库存调整（加瓶/报废）条数 */
+        val stockAdj: Int = 0
     )
 
     fun importJson(json: String, scope: Set<String>, replace: Boolean): Result =
@@ -434,6 +486,7 @@ object Backup {
         var newRepays = 0
         var newFills = 0
         var newOpenings = 0
+        var newAdjs = 0
         var newCash = 0
         var skipped = 0
         // 收款靠「客户+单据时间」重新挂到单上，备份里不存自增 id
@@ -466,7 +519,10 @@ object Backup {
                     db.delete("customer_addr", null, null)
                     db.delete("customer", null, null)
                 }
-                if (scope.contains(STOCK) && replaceTypes.contains(STOCK)) db.delete("opening", null, null)
+                if (scope.contains(STOCK) && replaceTypes.contains(STOCK)) {
+                    db.delete("opening", null, null)
+                    db.delete("stock_adj", null, null)
+                }
                 if (scope.contains(CASH) && replaceTypes.contains(CASH)) {
                     db.delete("cash_day", null, null)
                     db.delete("cash_out", null, null)
@@ -663,6 +719,36 @@ object Backup {
                 }
             }
 
+            // 不挂单的空瓶收回：按 客户 + 瓶种 + 时间 + 数量 去重
+            root.optJSONArray("emptyReturns")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val cname = o.optString("customer")
+                    if (cname.isBlank()) continue
+                    val qty = o.optInt("qty")
+                    if (qty <= 0) continue
+                    val ts = o.optLong("ts", 0L)
+                    if (ts <= 0L) continue
+                    val cid = customerId(cname)
+                    val tid = typeId(o.optString("type"))
+                    val dup = db.rawQuery(
+                        """SELECT COUNT(*) FROM empty_return
+                           WHERE customer_id=? AND type_id=? AND ts=? AND qty=? AND bill_id IS NULL""",
+                        arrayOf(cid.toString(), tid.toString(), ts.toString(), qty.toString())
+                    ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                    if (dup > 0) {
+                        skipped++
+                        continue
+                    }
+                    db.insert("empty_return", null, ContentValues().apply {
+                        put("customer_id", cid)
+                        put("type_id", tid)
+                        put("qty", qty)
+                        put("ts", ts)
+                    })
+                }
+            }
+
             if (scope.contains(REPAYS)) {
                 root.optJSONArray("repays")?.let { arr ->
                     for (i in 0 until arr.length()) {
@@ -776,6 +862,36 @@ object Backup {
                         }
                     }
                 }
+
+                // 库存调整：按 瓶种 + 时间 + 两个增减数 去重，同一笔别重复计
+                root.optJSONArray("stockAdjs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val ts = o.optLong("ts", 0L)
+                        val full = o.optInt("full")
+                        val empty = o.optInt("empty")
+                        if (ts <= 0L || (full == 0 && empty == 0)) continue
+                        val tid = typeId(o.optString("type"))
+                        val dup = db.rawQuery(
+                            """SELECT COUNT(*) FROM stock_adj
+                               WHERE type_id=? AND ts=? AND full_delta=? AND empty_delta=?""",
+                            arrayOf(tid.toString(), ts.toString(), full.toString(), empty.toString())
+                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                        if (dup > 0) {
+                            skipped++
+                            continue
+                        }
+                        db.insert("stock_adj", null, ContentValues().apply {
+                            put("ts", ts)
+                            put("type_id", tid)
+                            put("full_delta", full)
+                            put("empty_delta", empty)
+                            put("kind", o.optString("kind"))
+                            put("note", o.optString("note"))
+                        })
+                        newAdjs++
+                    }
+                }
             }
 
             if (scope.contains(CASH)) {
@@ -851,9 +967,10 @@ object Backup {
             append(if (anythingReplaced) "已导入（部分覆盖）" else "已合并导入")
             append("：客户 $newCustomers、开单 $newBills、收款 $newRepays、充气 $newFills")
             if (newOpenings > 0) append("、期初 $newOpenings")
+            if (newAdjs > 0) append("、库存调整 $newAdjs 条")
             if (newCash > 0) append("、记账 $newCash 条")
             if (skipped > 0) append("，跳过重复 $skipped 条")
         }
-        return Result(true, msg, newCustomers, newBills, newRepays, newFills, newOpenings, skipped, newCash)
+        return Result(true, msg, newCustomers, newBills, newRepays, newFills, newOpenings, skipped, newCash, newAdjs)
     }
 }
