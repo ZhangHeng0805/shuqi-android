@@ -1276,6 +1276,9 @@ fun CustomerDetailScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(dateTime(b.ts), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Text(b.summary.ifBlank { "—" }, fontSize = 11.5.sp, color = Sub)
+                                    if (b.note.isNotBlank()) {
+                                        Text(b.note, fontSize = 11.sp, color = Ink2)
+                                    }
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)

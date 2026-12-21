@@ -69,7 +69,9 @@ data class BillRow(
     /** 这一单卖了几只瓶，各种加起来 */
     val qty: Int = 0,
     /** 这一单的空瓶已经收回几只（含按时间补到这张单上的） */
-    val retQty: Int = 0
+    val retQty: Int = 0,
+    /** 开单时随手写的备注，比如「6 楼没电梯」「下次带个转接头」 */
+    val note: String = ""
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001

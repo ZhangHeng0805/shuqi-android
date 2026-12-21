@@ -609,7 +609,7 @@ object Repo {
         val where = if (customerId == null) "" else "WHERE b.customer_id=$customerId"
         val sql = """
             SELECT b.id,b.customer_id,c.name,b.ts,b.total,
-              b.cash+b.wechat+b.alipay AS paid,b.credit,
+              b.cash+b.wechat+b.alipay AS paid,b.credit,b.note AS bnote,
               COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0) AS repaid,
               (SELECT GROUP_CONCAT(t.name||'×'||i.qty,' ')
                  FROM bill_item i JOIN bottle_type t ON t.id=i.type_id
@@ -626,7 +626,7 @@ object Repo {
                 out += BillRow(
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
-                    c.dbl("repaid"), c.int("qty"), c.int("ret")
+                    c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote")
                 )
             }
         }

@@ -89,6 +89,7 @@ fun BillScreen(
     var cash by remember { mutableStateOf(dg(old?.cash ?: 0.0)) }
     var wechat by remember { mutableStateOf(dg(old?.wechat ?: 0.0)) }
     var alipay by remember { mutableStateOf(dg(old?.alipay ?: 0.0)) }
+    var note by remember { mutableStateOf(old?.note ?: "") }
 
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.sellPrice
 
@@ -97,7 +98,7 @@ fun BillScreen(
         (alipay.toDoubleOrNull() ?: 0.0)
     val credit = (total - paid).coerceAtLeast(0.0)
 
-    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay)
+    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note)
     val origSig = remember { sig() }
     var askExit by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
@@ -229,6 +230,19 @@ fun BillScreen(
                     Hint("这一单会挂账 ¥${money2(credit)}，客户欠款里能看到，后面在客户页收款。")
                 }
             }
+
+            // 备注：可留空，写点这一单才说得清的事（几楼、谁收的、下次带什么）
+            CardBox {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("备注（可不填）", fontSize = 11.sp) },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(4.dp))
         }
         // 回顶按钮只贴滚动区，别混进底部按钮那一行
@@ -262,7 +276,7 @@ fun BillScreen(
                             wechat.toDoubleOrNull() ?: 0.0,
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
-                            old?.note ?: ""
+                            note.trim()
                         )
                     } else {
                         Repo.saveBill(
@@ -271,7 +285,7 @@ fun BillScreen(
                             wechat.toDoubleOrNull() ?: 0.0,
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
-                            ""
+                            note.trim()
                         )
                     }
                     onSaved()
@@ -289,7 +303,7 @@ fun BillScreen(
             text = {
                 Text(
                     if (isEdit) "返回后刚才的改动都会丢掉，原来的单子不变。"
-                    else "返回后填的瓶数、收回的空瓶和收款都会丢掉。",
+                    else "返回后填的瓶数、收回的空瓶、收款和备注都会丢掉。",
                     fontSize = 13.sp
                 )
             },
@@ -313,12 +327,13 @@ private fun billSig(
     ret: Map<Long, Int>,
     cash: String,
     wechat: String,
-    alipay: String
+    alipay: String,
+    note: String
 ): String {
     val body = types.joinToString(";") { t ->
         "${t.id}:${qty[t.id] ?: 0}:${price[t.id] ?: ""}:${ret[t.id] ?: 0}"
     }
-    return "$body|$cash|$wechat|$alipay"
+    return "$body|$cash|$wechat|$alipay|$note"
 }
 
 @Composable
@@ -1354,6 +1369,9 @@ fun ReportScreen(
                                         .padding(vertical = 1.dp, horizontal = 2.dp)
                                 )
                                 Text("${dateTime(b.ts)}　${b.summary}", fontSize = 11.sp, color = Sub)
+                                if (b.note.isNotBlank()) {
+                                    Text(b.note, fontSize = 10.5.sp, color = Ink2)
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("¥${money2(b.total)}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
