@@ -291,16 +291,10 @@ fun CustomerDetailScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                androidx.compose.material3.OutlinedButton(
-                    onClick = { takeBack = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("收回空瓶") }
             }
 
-            // 欠多少 + 两个动作合成一块：原来那行字孤零零飘在按钮上方，
-            // 既不像标题也不像内容，上下都空一截，看着散
+            // 欠多少 + 动作合成一块。开单是这页最常干的事，独占一行；
+            // 收款和收回空瓶都是"客户手上这摊事"，配成一对放下面
             CardBox(pad = 12.dp) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -319,17 +313,23 @@ fun CustomerDetailScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.Button(
+                    onClick = { onNav(Route.Bill(customerId)) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("开单记账") }
+                Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    androidx.compose.material3.Button(
-                        onClick = { onNav(Route.Bill(customerId)) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("开单记账") }
                     androidx.compose.material3.OutlinedButton(
                         onClick = { repay = true },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) { Text("收款") }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { takeBack = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("收回空瓶") }
                 }
             }
 
