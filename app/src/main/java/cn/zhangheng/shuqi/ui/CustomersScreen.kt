@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -304,23 +308,36 @@ private fun CustomerRow(
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    // 两层就够：店名一行，电话和备注拼在第二行。
-                    // 电话、备注各占一行的话卡片会被顶到三行高，一屏看不了几户
-                    Text(
-                        c.name,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = InkDark,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (c.phone.isNotBlank() || c.note.isNotBlank()) {
-                        Row(
-                            Modifier.padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (c.phone.isNotBlank()) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    // 电话和备注要不要并排放，看这一列还剩多少宽度：
+                    // 并排后备注至少还能露出 10 个汉字才有意义，挤得只能看到两三个字，
+                    // 不如退回去上下两行（小屏幕、系统大字号、带欠瓶的宽行都走这条路）
+                    val measurer = rememberTextMeasurer()
+                    val hasPhone = c.phone.isNotBlank()
+                    val hasNote = c.note.isNotBlank()
+                    val phoneWidth = remember(c.phone) {
+                        if (hasPhone) measurer.measure(c.phone, phoneMeasure).size.width else 0
+                    }
+                    val noteNeed = remember { measurer.measure(NOTE_SAMPLE, noteMeasure).size.width }
+                    val gap = with(LocalDensity.current) { (6.dp + 9.dp + 1.8.dp).toPx() }
+                    val inline = hasPhone && hasNote && run {
+                        val room = with(LocalDensity.current) { maxWidth.toPx() }
+                        phoneWidth + gap + noteNeed <= room
+                    }
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            c.name,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InkDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (inline) {
+                            Row(
+                                Modifier.padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
                                     c.phone,
                                     fontSize = 11.5.sp,
@@ -328,34 +345,24 @@ private fun CustomerRow(
                                     style = TNUM,
                                     maxLines = 1
                                 )
+                                Spacer(Modifier.width(6.dp))
+                                NoteLine(c.note, Modifier.weight(1f, fill = false))
                             }
-                            // 备注里常写着门牌、口味、赊账习惯，带一行省得每次都点进去看；
-                            // 跟电话挤在一起，宽度不够就省略号收掉。
-                            // 竖线直接画在文字自己身上，高度跟着这一行实际高度走
-                            if (c.note.isNotBlank()) {
-                                if (c.phone.isNotBlank()) Spacer(Modifier.width(6.dp))
-                                val bar = Blue.copy(alpha = 0.35f)
+                        } else {
+                            if (hasPhone) {
                                 Text(
-                                    c.note,
-                                    fontSize = 11.sp,
-                                    color = Sub,
+                                    c.phone,
+                                    fontSize = 11.5.sp,
+                                    color = Ink2,
+                                    style = TNUM,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .padding(start = 9.dp)
-                                        .drawBehind {
-                                            val bw = 1.8.dp.toPx()
-                                            // 上下各内缩一点，正好压在这一行汉字的墨迹上：
-                                            // 缩多了线会显得比字短、比字高，看着就像没对齐
-                                            val inset = 1.2.dp.toPx()
-                                            drawRoundRect(
-                                                color = bar,
-                                                topLeft = Offset(-9.dp.toPx(), inset),
-                                                size = Size(bw, (size.height - inset * 2).coerceAtLeast(bw)),
-                                                cornerRadius = CornerRadius(bw / 2f, bw / 2f)
-                                            )
-                                        }
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            if (hasNote) {
+                                NoteLine(
+                                    c.note,
+                                    Modifier.padding(top = if (hasPhone) 3.dp else 2.dp)
                                 )
                             }
                         }
@@ -381,4 +388,37 @@ private fun CustomerRow(
             }
         }
     }
+}
+
+/** 判断「并排够不够」时的基准：10 个汉字。量这个比按字号乘更准，中西文混排也不会差太多 */
+private const val NOTE_SAMPLE = "测测测测测测测测测测"
+
+private val phoneMeasure = TextStyle(fontSize = 11.5.sp, fontFeatureSettings = "tnum")
+private val noteMeasure = TextStyle(fontSize = 11.sp)
+
+/** 备注那一行：左边一根竖线，直接画在文字自己身上，高度跟着这一行实际高度走 */
+@Composable
+private fun NoteLine(text: String, modifier: Modifier = Modifier) {
+    val bar = Blue.copy(alpha = 0.35f)
+    Text(
+        text,
+        fontSize = 11.sp,
+        color = Sub,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .padding(start = 9.dp)
+            .drawBehind {
+                val bw = 1.8.dp.toPx()
+                // 上下各内缩一点，正好压在这一行汉字的墨迹上：
+                // 缩多了线会显得比字短、比字高，看着就像没对齐
+                val inset = 1.2.dp.toPx()
+                drawRoundRect(
+                    color = bar,
+                    topLeft = Offset(-9.dp.toPx(), inset),
+                    size = Size(bw, (size.height - inset * 2).coerceAtLeast(bw)),
+                    cornerRadius = CornerRadius(bw / 2f, bw / 2f)
+                )
+            }
+    )
 }
