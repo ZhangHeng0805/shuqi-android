@@ -40,7 +40,8 @@ data class CustomerBrief(
     val debt: Double,
     val bottles: Int,
     /** 最近一次开单时间；还没开过单是 0。列表里没欠款时用来顶替「不欠款」那行字 */
-    val lastAt: Long = 0L
+    val lastAt: Long = 0L,
+    val note: String = ""
 )
 
 data class CustomerDetail(

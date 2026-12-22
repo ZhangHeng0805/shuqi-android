@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.shuqi.data.CustomerBrief
@@ -299,13 +300,31 @@ private fun CustomerRow(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(c.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        c.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         if (c.phone.isBlank()) "无电话" else c.phone,
                         fontSize = 11.sp,
                         color = Sub,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    // 备注里常写着门牌、口味、赊账习惯，列表里带一行省得每次都点进去看；
+                    // 只给一行，长了就省略号收掉
+                    if (c.note.isNotBlank()) {
+                        Text(
+                            c.note,
+                            fontSize = 10.5.sp,
+                            color = Sub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     if (c.debt > 0) {
