@@ -257,7 +257,7 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 8) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -426,6 +426,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('大瓶',15,95,68,0)")
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('小瓶',5,45,32,1)")
         createCashTables(db)
+        createStatTables(db)
         createIndexes(db)
     }
 
@@ -463,6 +464,13 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
         // v7：补索引。客户列表要给每户算欠款/欠瓶，详情页要按客户翻单据，
         // 没有索引时每户都是全表扫一遍，客户和单据一多就明显发涩
         if (oldVersion < 7) createIndexes(db)
+        // v8：每日汇总表 + 客户余额表。以前每进一次库存页、报表页都要把全表聚合一遍，
+        // 数据攒到几万条后单次要几十毫秒；现在写单时顺带算好，读的时候只看汇总
+        if (oldVersion < 8) {
+            createStatTables(db)
+            // 老库补齐：按现有数据整份重建一次（几万条也就几十毫秒）
+            Repo.rebuildStatsOn(db)
+        }
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */
@@ -489,8 +497,48 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
         }
     }
 
-    /** 记账单的两张表：日结现金、每笔开销 */
-    private fun createCashTables(db: SQLiteDatabase) {
+    /**
+     * 汇总表：每天一行 + 每个客户一行。
+     *
+     * 库存页的「每日结存」、报表页的「全部时间」、客户列表的欠款和欠瓶，
+     * 原来都是每次进页面就把 bill / bill_item / repay / empty_return / fill_item 全表扫一遍聚合。
+     * 数据攒到几万条时单次要几十毫秒，手机上就是一次明显卡顿。
+     * 现在写单的时候顺手把受影响的那一天、那一个客户重算好（成本是常数级），
+     * 读的时候只查这张小表。
+     */
+    private fun createStatTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS daily_stat(
+                day INTEGER PRIMARY KEY,
+                bill_cnt INTEGER NOT NULL DEFAULT 0,
+                sale REAL NOT NULL DEFAULT 0,
+                cash REAL NOT NULL DEFAULT 0,
+                wechat REAL NOT NULL DEFAULT 0,
+                alipay REAL NOT NULL DEFAULT 0,
+                credit REAL NOT NULL DEFAULT 0,
+                sold_qty INTEGER NOT NULL DEFAULT 0,
+                repay_amount REAL NOT NULL DEFAULT 0,
+                repay_cash REAL NOT NULL DEFAULT 0,
+                repay_wechat REAL NOT NULL DEFAULT 0,
+                repay_alipay REAL NOT NULL DEFAULT 0,
+                fill_amount REAL NOT NULL DEFAULT 0,
+                fill_paid REAL NOT NULL DEFAULT 0,
+                fill_credit REAL NOT NULL DEFAULT 0,
+                fill_in INTEGER NOT NULL DEFAULT 0,
+                fill_out INTEGER NOT NULL DEFAULT 0,
+                er_qty INTEGER NOT NULL DEFAULT 0,
+                adj_full INTEGER NOT NULL DEFAULT 0,
+                adj_empty INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS cust_balance(
+                customer_id INTEGER PRIMARY KEY,
+                debt REAL NOT NULL DEFAULT 0,
+                bottles INTEGER NOT NULL DEFAULT 0)"""
+        )
+    }
+
+    /** 记账单的两张表：日结现金、每笔开销 */    private fun createCashTables(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE IF NOT EXISTS cash_day(
                 day INTEGER PRIMARY KEY,

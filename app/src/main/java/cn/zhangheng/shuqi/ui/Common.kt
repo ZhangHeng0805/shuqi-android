@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -207,10 +208,66 @@ fun SectionTitle(title: String, right: String? = null, onRight: (() -> Unit)? = 
 }
 
 /**
+ * 一件耗时的活儿干到哪儿了：阶段名 + 已完成 / 总数。
+ * 备份导出、导入、局域网收发都用它，数据大时用户至少知道是在动，而不是死了。
+ */
+data class TaskProgress(
+    val phase: String = "",
+    val done: Long = 0,
+    val total: Long = 0,
+    /** 收发的字节数，只有局域网传输才填 */
+    val bytes: Long = 0
+) {
+    val pct: Float get() = if (total <= 0L) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+    val pctText: String get() = if (total <= 0L) "" else "${(pct * 100).toInt()}%"
+}
+
+/**
+ * 把后台线程的进度回调转成 Compose 状态。
+ *
+ * 序列化几万条会回调上千次，每次都写 state 会白白掉帧，
+ * 这里只在「百分比真的变了」时才更新一次，并且一律 post 到主线程。
+ */
+fun progressBridge(apply: (TaskProgress) -> Unit): (TaskProgress) -> Unit {
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var lastPct = -1
+    return { p ->
+        val pct = (p.pct * 100).toInt()
+        if (pct != lastPct) {
+            lastPct = pct
+            main.post { apply(p) }
+        }
+    }
+}
+
+/** 进度条 + 一行说明：正在打包 · 开单 120/500 · 24% */
+@Composable
+fun ProgressPanel(p: TaskProgress, tint: Color = Blue) {
+    Column(Modifier.fillMaxWidth()) {
+        val head = buildString {
+            append(p.phase)
+            if (p.total > 0L) append("  ${p.done}/${p.total}")
+            if (p.pctText.isNotEmpty()) append(" · ${p.pctText}")
+            if (p.bytes > 0L) append(" · ${cn.zhangheng.shuqi.data.Backup.humanSize(p.bytes)}")
+        }.trim()
+        Text(head, fontSize = 11.sp, color = Ink2)
+        Spacer(Modifier.height(5.dp))
+        LinearProgressIndicator(
+            progress = { if (p.total <= 0L) 0.02f else p.pct },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = tint,
+            trackColor = Color(0xFFE9EEF6)
+        )
+    }
+}
+
+/**
  * 数量步进器：− / 数字 / ＋。中间的数字可以直接点进去手输，
  * 买 10 瓶不用连点 10 下加号。
- */
-@Composable
+ */@Composable
 fun Stepper(value: Int, min: Int = 0, max: Int = 999, unit: String = "", onChange: (Int) -> Unit) {
     NumField(value = value, min = min, max = max, unit = unit, onChange = onChange)
 }

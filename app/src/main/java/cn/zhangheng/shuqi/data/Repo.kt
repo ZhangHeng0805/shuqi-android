@@ -27,6 +27,35 @@ object Repo {
     /** 备份 / 恢复这类整库操作直接用，省得把每张表都包一层。 */
     fun db(): android.database.sqlite.SQLiteDatabase = w()
 
+    // ---------- 查询结果缓存 ----------
+    //
+    // 客户列表、库存、报表这几个数都是「把全表聚合一遍」，数据一多单次要几十毫秒。
+    // 页面切来切去、保存后回工作台，同一份聚合会被反复重算，手机上就能看出卡。
+    // 这里按「写库代数」缓存：只要没人写过库，第二次以后直接返回上次的结果。
+    // 任何一条写路径（含导入、恢复快照）走完都要让代数 +1，否则会读到旧数。
+
+    private var cacheGen = 0
+    private val cache = HashMap<String, Pair<Int, Any>>()
+
+    /** 写库之后调；重复调只是多失效一次，不会出错 */
+    fun invalidate() {
+        synchronized(cache) {
+            cacheGen++
+            cache.clear()
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> memo(key: String, loader: () -> T): T = synchronized(cache) {
+        val hit = cache[key]
+        if (hit != null && hit.first == cacheGen) return hit.second as T
+        val v = loader()
+        // 正常只有十几种 key，加个上限纯属防呆
+        if (cache.size > 64) cache.clear()
+        cache[key] = cacheGen to v
+        v
+    }
+
     private fun Cursor.str(c: String) = getString(getColumnIndexOrThrow(c)) ?: ""
     private fun Cursor.dbl(c: String) = getDouble(getColumnIndexOrThrow(c))
     private fun Cursor.lng(c: String) = getLong(getColumnIndexOrThrow(c))
@@ -34,20 +63,21 @@ object Repo {
 
     // ---------- 瓶种 ----------
 
-    fun types(includeInactive: Boolean = false): List<BottleType> {
-        val sql = "SELECT id,name,weight,sell_price,fill_price,active FROM bottle_type" +
-            (if (includeInactive) "" else " WHERE active=1") + " ORDER BY sort,id"
-        val out = mutableListOf<BottleType>()
-        r().rawQuery(sql, null).use { c ->
-            while (c.moveToNext()) {
-                out += BottleType(
-                    c.lng("id"), c.str("name"), c.dbl("weight"),
-                    c.dbl("sell_price"), c.dbl("fill_price"), c.int("active") == 1
-                )
+    fun types(includeInactive: Boolean = false): List<BottleType> =
+        memo("types|$includeInactive") {
+            val sql = "SELECT id,name,weight,sell_price,fill_price,active FROM bottle_type" +
+                (if (includeInactive) "" else " WHERE active=1") + " ORDER BY sort,id"
+            val out = mutableListOf<BottleType>()
+            r().rawQuery(sql, null).use { c ->
+                while (c.moveToNext()) {
+                    out += BottleType(
+                        c.lng("id"), c.str("name"), c.dbl("weight"),
+                        c.dbl("sell_price"), c.dbl("fill_price"), c.int("active") == 1
+                    )
+                }
             }
+            out
         }
-        return out
-    }
 
     fun saveType(
         id: Long?, name: String, weight: Double,
@@ -60,23 +90,26 @@ object Repo {
             put("fill_price", fillPrice)
             put("active", if (active) 1 else 0)
         }
-        return if (id == null) {
+        val out = if (id == null) {
             cv.put("sort", types(true).size)
             w().insert("bottle_type", null, cv)
         } else {
             w().update("bottle_type", cv, "id=?", arrayOf(id.toString()))
             id
         }
+        invalidate()
+        return out
     }
 
     fun setActive(typeId: Long, active: Boolean) {
         val cv = ContentValues().apply { put("active", if (active) 1 else 0) }
         w().update("bottle_type", cv, "id=?", arrayOf(typeId.toString()))
+        invalidate()
     }
 
     // ---------- 库存 ----------
 
-    fun stock(): List<StockLine> {
+    fun stock(): List<StockLine> = memo("stock") {
         val sql = """
             SELECT t.id,t.name,t.weight,t.sell_price,t.fill_price,
               COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0) AS full_qty,
@@ -102,14 +135,14 @@ object Repo {
                 out += StockLine(t, c.int("full_qty"), c.int("empty_qty"), c.int("at_cust"))
             }
         }
-        return out
+        out
     }
 
     /**
      * 库存数据最早的那一天：开单、充气、退空瓶、新增报废里最早的一条。
      * 一条记录都没有就返回今天。每日结存从这里开始列，不再只倒退 14 天。
      */
-    fun firstStockDay(): Long {
+    fun firstStockDay(): Long = memo("firstDay") {
         val sql = """
             SELECT MIN(t) FROM (
               SELECT MIN(ts) AS t FROM bill
@@ -128,7 +161,7 @@ object Repo {
         cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis
+        cal.timeInMillis
     }
 
     /**
@@ -138,39 +171,28 @@ object Repo {
      *
      * @param days 传 0（默认）就一直倒推到 [firstStockDay] 那天；传正数只看最近这么些天。
      */
-    fun dailyStock(days: Int = 0): List<StockDay> {
+    fun dailyStock(days: Int = 0): List<StockDay> = memo("daily|$days") {
         val cur = stock()
         var full = cur.sumOf { it.full }
         var empty = cur.sumOf { it.empty }
         var at = cur.sumOf { it.atCustomer }
 
-        val delta = HashMap<String, IntArray>()
-        val sql = """
-            SELECT d,SUM(f) AS f,SUM(e) AS e,SUM(a) AS a FROM (
-              SELECT date(ts/1000,'unixepoch','localtime') AS d,
-                     full_delta AS f,empty_delta AS e,0 AS a
-                FROM stock_adj
-              UNION ALL
-              SELECT date(t.ts/1000,'unixepoch','localtime'),
-                     i.qty_in,-i.qty_out,0
-                FROM fill_item i JOIN fill t ON t.id=i.fill_id
-              UNION ALL
-              SELECT date(b.ts/1000,'unixepoch','localtime'),
-                     -i.qty,0,i.qty
-                FROM bill_item i JOIN bill b ON b.id=i.bill_id
-              UNION ALL
-              SELECT date(r.ts/1000,'unixepoch','localtime'),
-                     0,r.qty,-r.qty
-                FROM empty_return r
-            ) GROUP BY d
-        """.trimIndent()
-        r().rawQuery(sql, null).use { c ->
+        // 每天的进销直接读 daily_stat：写单时已经按天算好，
+        // 不用每进一次库存页就把 bill_item / fill_item / empty_return / stock_adj 全扫一遍
+        val delta = HashMap<Long, IntArray>()
+        r().rawQuery(
+            """SELECT day,
+                     COALESCE(adj_full,0)+COALESCE(fill_in,0)-COALESCE(sold_qty,0) AS f,
+                     COALESCE(adj_empty,0)+COALESCE(er_qty,0)-COALESCE(fill_out,0) AS e,
+                     COALESCE(sold_qty,0)-COALESCE(er_qty,0) AS a
+               FROM daily_stat""",
+            null
+        ).use { c ->
             while (c.moveToNext()) {
-                delta[c.getString(0)] = intArrayOf(c.getInt(1), c.getInt(2), c.getInt(3))
+                delta[c.getLong(0)] = intArrayOf(c.getInt(1), c.getInt(2), c.getInt(3))
             }
         }
 
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
         val base = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -188,7 +210,7 @@ object Repo {
             if (day < stop) break
             out += StockDay(day, full, empty, at)
             // 再往前一天 = 今天这组数减掉今天发生的进出
-            val d = delta[fmt.format(Date(day))]
+            val d = delta[day]
             if (d != null) {
                 full -= d[0]
                 empty -= d[1]
@@ -196,7 +218,7 @@ object Repo {
             }
             i++
         }
-        return out
+        out
     }
 
     fun opening(typeId: Long): Pair<Int, Int> {        r().rawQuery("SELECT full_qty,empty_qty FROM opening WHERE type_id=?", arrayOf(typeId.toString()))
@@ -211,18 +233,29 @@ object Repo {
             put("empty_qty", empty)
         }
         w().insertWithOnConflict("opening", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+        invalidate()
     }
 
     /** 库存调整：新增（买了新瓶）或报废（锈穿、不合格、丢失），delta 带正负。 */
     fun stockAdjust(typeId: Long, fullDelta: Int, emptyDelta: Int, kind: String, note: String = "") {
-        w().insert("stock_adj", null, ContentValues().apply {
-            put("ts", System.currentTimeMillis())
-            put("type_id", typeId)
-            put("full_delta", fullDelta)
-            put("empty_delta", emptyDelta)
-            put("kind", kind)
-            put("note", note)
-        })
+        val db = w()
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            db.insert("stock_adj", null, ContentValues().apply {
+                put("ts", now)
+                put("type_id", typeId)
+                put("full_delta", fullDelta)
+                put("empty_delta", emptyDelta)
+                put("kind", kind)
+                put("note", note)
+            })
+            rebuildDay(db, now)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
     }
 
     fun stockAdjusts(limit: Int = 20): List<StockAdj> {
@@ -244,31 +277,41 @@ object Repo {
     }
 
     fun deleteStockAdj(id: Long) {
-        w().delete("stock_adj", "id=?", arrayOf(id.toString()))
+        val db = w()
+        db.beginTransaction()
+        try {
+            var ts = 0L
+            db.rawQuery("SELECT ts FROM stock_adj WHERE id=?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) ts = c.getLong(0)
+            }
+            db.delete("stock_adj", "id=?", arrayOf(id.toString()))
+            if (ts > 0L) rebuildDay(db, ts)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
     }
 
     // ---------- 客户 ----------
 
-    fun customers(keyword: String): List<CustomerBrief> {
+    fun customers(keyword: String): List<CustomerBrief> = memo("cust|${keyword.trim()}") {
         val k = "%${keyword.trim()}%"
-        // 欠款、欠瓶一次性聚合完再 JOIN 回来。以前是每户各跑 4 条相关子查询，
-        // 45 户看不出差别，上千户就要逐户扫 4000 次；这样只扫一遍表。
-        // 电话还是保留标量子查询：SQLite 3.22（Android 10）没有窗口函数，取不到「第一条」
+        // 欠款、欠瓶直接读 cust_balance（一个客户一行，写单时已经算好）；
+        // 万一某客户那行还没建出来，退回逐户算一次，保证数不会错。
+        // 电话还是标量子查询：SQLite 3.22（Android 10）没有窗口函数，取不到「第一条」
         val sql = """
             SELECT c.id AS id, c.name AS name,
               (SELECT phone FROM customer_phone p WHERE p.customer_id=c.id ORDER BY sort,id LIMIT 1) AS phone,
-              COALESCE(bb.credit,0) - COALESCE(rr.amount,0) AS debt,
-              COALESCE(ii.qty,0) - COALESCE(ee.qty,0) AS bottles
+              COALESCE(cb.debt,
+                (SELECT COALESCE(SUM(credit),0) FROM bill WHERE customer_id=c.id)
+                  - (SELECT COALESCE(SUM(amount),0) FROM repay WHERE customer_id=c.id)) AS debt,
+              COALESCE(cb.bottles,
+                (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
+                   WHERE b.customer_id=c.id)
+                  - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles
             FROM customer c
-            LEFT JOIN (SELECT customer_id, SUM(credit) AS credit FROM bill GROUP BY customer_id) bb
-                   ON bb.customer_id=c.id
-            LEFT JOIN (SELECT customer_id, SUM(amount) AS amount FROM repay GROUP BY customer_id) rr
-                   ON rr.customer_id=c.id
-            LEFT JOIN (SELECT b.customer_id AS cid, SUM(i.qty) AS qty
-                         FROM bill_item i JOIN bill b ON b.id=i.bill_id
-                        GROUP BY b.customer_id) ii ON ii.cid=c.id
-            LEFT JOIN (SELECT customer_id, SUM(qty) AS qty FROM empty_return GROUP BY customer_id) ee
-                   ON ee.customer_id=c.id
+            LEFT JOIN cust_balance cb ON cb.customer_id=c.id
             WHERE ?='%%' OR c.name LIKE ? OR c.note LIKE ?
               OR EXISTS(SELECT 1 FROM customer_phone p WHERE p.customer_id=c.id AND p.phone LIKE ?)
               OR EXISTS(SELECT 1 FROM customer_addr a WHERE a.customer_id=c.id AND a.addr LIKE ?)
@@ -284,7 +327,7 @@ object Repo {
                 )
             }
         }
-        return out
+        out
     }
 
     /** 号码归一：只留数字，超过 11 位取后 11 位（去掉 +86、空格、横杠）。 */
@@ -328,12 +371,14 @@ object Repo {
     }
 
     /** 只要客户户数时用它：别为了一个数字去跑整张带欠款汇总的客户列表 */
-    fun customerCount(): Int = try {
-        r().rawQuery("SELECT COUNT(*) FROM customer", null).use { c ->
-            if (c.moveToFirst()) c.getInt(0) else 0
+    fun customerCount(): Int = memo("custCount") {
+        try {
+            r().rawQuery("SELECT COUNT(*) FROM customer", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+        } catch (e: Exception) {
+            0
         }
-    } catch (e: Exception) {
-        0
     }
 
     fun customer(id: Long): CustomerDetail? {
@@ -424,10 +469,12 @@ object Repo {
                 }
                 db.insert("customer_addr", null, cv)
             }
+            rebuildCustomer(db, cid)
             db.setTransactionSuccessful()
             return cid
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -448,9 +495,10 @@ object Repo {
         val db = w()
         db.beginTransaction()
         try {
+            val now = System.currentTimeMillis()
             val billCv = ContentValues().apply {
                 put("customer_id", customerId)
-                put("ts", System.currentTimeMillis())
+                put("ts", now)
                 put("total", total)
                 put("cash", cash)
                 put("wechat", wechat)
@@ -473,15 +521,19 @@ object Repo {
                     put("customer_id", customerId)
                     put("type_id", typeId)
                     put("qty", qty)
-                    put("ts", System.currentTimeMillis())
+                    put("ts", now)
                     put("bill_id", billId)
                 }
                 db.insert("empty_return", null, cv)
             }
+            // 这一单落在今天，顺带把这天和这个客户的汇总重算掉
+            rebuildDay(db, now)
+            rebuildCustomer(db, customerId)
             db.setTransactionSuccessful()
             return billId
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -564,9 +616,12 @@ object Repo {
                 }
                 db.insert("empty_return", null, retCv)
             }
+            rebuildDay(db, old.ts)
+            rebuildCustomer(db, old.customerId)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -574,6 +629,15 @@ object Repo {
         val db = w()
         db.beginTransaction()
         try {
+            // 删之前把客户和日期记下来，删完才知道该重算哪一行汇总
+            var cid = 0L
+            var ts = 0L
+            db.rawQuery("SELECT customer_id,ts FROM bill WHERE id=?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) {
+                    cid = c.getLong(0)
+                    ts = c.getLong(1)
+                }
+            }
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
             db.delete("empty_return", "bill_id=?", arrayOf(id.toString()))
             // 这一单收过的钱不删，只是不再挂在单上，变成冲总欠款
@@ -583,15 +647,40 @@ object Repo {
                 "bill_id=?", arrayOf(id.toString())
             )
             db.delete("bill", "id=?", arrayOf(id.toString()))
+            if (cid > 0L) {
+                rebuildDay(db, ts)
+                rebuildCustomer(db, cid)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
     /** 删一条收款记录（记错了才用），删完欠款会自动回算 */
     fun deleteRepay(id: Long) {
-        w().delete("repay", "id=?", arrayOf(id.toString()))
+        val db = w()
+        db.beginTransaction()
+        try {
+            var cid = 0L
+            var ts = 0L
+            db.rawQuery("SELECT customer_id,ts FROM repay WHERE id=?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) {
+                    cid = c.getLong(0)
+                    ts = c.getLong(1)
+                }
+            }
+            db.delete("repay", "id=?", arrayOf(id.toString()))
+            if (cid > 0L) {
+                rebuildDay(db, ts)
+                rebuildCustomer(db, cid)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
     }
 
     /**
@@ -616,9 +705,12 @@ object Repo {
             db.delete("customer_phone", "customer_id=?", arrayOf(customerId.toString()))
             db.delete("customer_addr", "customer_id=?", arrayOf(customerId.toString()))
             db.delete("customer", "id=?", arrayOf(customerId.toString()))
+            // 这个人的单子散在很多天，逐天重算不如整份重建（几千条也就几十毫秒）
+            rebuildStatsOn(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -763,15 +855,26 @@ object Repo {
         billId: Long? = null,
         way: String = "现金"
     ) {
-        val cv = ContentValues().apply {
-            put("customer_id", customerId)
-            put("amount", amount)
-            put("ts", System.currentTimeMillis())
-            put("note", note)
-            put("way", way)
-            if (billId != null) put("bill_id", billId)
+        val now = System.currentTimeMillis()
+        val db = w()
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put("customer_id", customerId)
+                put("amount", amount)
+                put("ts", now)
+                put("note", note)
+                put("way", way)
+                if (billId != null) put("bill_id", billId)
+            }
+            db.insert("repay", null, cv)
+            rebuildDay(db, now)
+            rebuildCustomer(db, customerId)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
         }
-        w().insert("repay", null, cv)
     }
 
     // ---------- 退空瓶 ----------
@@ -816,14 +919,38 @@ object Repo {
                     put("ts", ts)
                 })
             }
+            rebuildDay(db, ts)
+            rebuildCustomer(db, customerId)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
     fun deleteEmptyReturn(id: Long) {
-        w().delete("empty_return", "id=?", arrayOf(id.toString()))
+        val db = w()
+        db.beginTransaction()
+        try {
+            var cid = 0L
+            var ts = 0L
+            db.rawQuery("SELECT customer_id,ts FROM empty_return WHERE id=?", arrayOf(id.toString()))
+                .use { c ->
+                    if (c.moveToFirst()) {
+                        cid = c.getLong(0)
+                        ts = c.getLong(1)
+                    }
+                }
+            db.delete("empty_return", "id=?", arrayOf(id.toString()))
+            if (cid > 0L) {
+                rebuildDay(db, ts)
+                rebuildCustomer(db, cid)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
     }
 
     // ---------- 充气 ----------
@@ -839,8 +966,9 @@ object Repo {
         val db = w()
         db.beginTransaction()
         try {
+            val now = System.currentTimeMillis()
             val cv = ContentValues().apply {
-                put("ts", System.currentTimeMillis())
+                put("ts", now)
                 put("station", station)
                 put("amount", amount)
                 put("paid", paid)
@@ -858,10 +986,12 @@ object Repo {
                 }
                 db.insert("fill_item", null, icv)
             }
+            rebuildDay(db, now)
             db.setTransactionSuccessful()
             return fillId
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -892,11 +1022,17 @@ object Repo {
         val db = w()
         db.beginTransaction()
         try {
+            var ts = 0L
+            db.rawQuery("SELECT ts FROM fill WHERE id=?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) ts = c.getLong(0)
+            }
             db.delete("fill_item", "fill_id=?", arrayOf(id.toString()))
             db.delete("fill", "id=?", arrayOf(id.toString()))
+            if (ts > 0L) rebuildDay(db, ts)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            invalidate()
         }
     }
 
@@ -950,10 +1086,12 @@ object Repo {
             },
             android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
         )
+        invalidate()
     }
 
     fun deleteCashDay(day: Long) {
         w().delete("cash_day", "day=?", arrayOf(day.toString()))
+        invalidate()
     }
 
     /** 最近这些天的日结，新的在前 */
@@ -983,6 +1121,7 @@ object Repo {
             put("amount", amount)
             put("note", note)
         })
+        invalidate()
     }
 
     fun cashOuts(limit: Int = 300): List<CashOut> {
@@ -999,6 +1138,7 @@ object Repo {
 
     fun deleteCashOut(id: Long) {
         w().delete("cash_out", "id=?", arrayOf(id.toString()))
+        invalidate()
     }
 
     /** 从某天起的开销合计（传本月 1 号就是本月开销） */
@@ -1025,19 +1165,38 @@ object Repo {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis,
         to: Long = Long.MAX_VALUE
-    ): DayReport {
+    ): DayReport = memo("report|$from|$to") {
         val range = arrayOf(from.toString(), to.toString())
+        val dayRange = arrayOf(from.toString(), to.toString())
 
+        // 卖气、实收、赊账、收回旧账、充气这几项全从 daily_stat 取：
+        // 一天一行，查「今天」「本月」「全部」都是几十到几百行，不再扫全表
         var count = 0
         var saleTotal = 0.0
         var cash = 0.0
         var wechat = 0.0
         var alipay = 0.0
         var newCredit = 0.0
+        var soldQty = 0
+        var repayCash = 0.0
+        var repayWechat = 0.0
+        var repayAlipay = 0.0
+        var fillAmount = 0.0
+        var fillPaid = 0.0
+        var fillCredit = 0.0
+        var fillIn = 0
+        var fillOut = 0
         r().rawQuery(
-            "SELECT COUNT(*),SUM(total),SUM(cash),SUM(wechat),SUM(alipay),SUM(credit) FROM bill" +
-                " WHERE ts>=? AND ts<?",
-            range
+            """SELECT COALESCE(SUM(bill_cnt),0),COALESCE(SUM(sale),0),COALESCE(SUM(cash),0),
+                      COALESCE(SUM(wechat),0),COALESCE(SUM(alipay),0),COALESCE(SUM(credit),0),
+                      COALESCE(SUM(sold_qty),0),
+                      COALESCE(SUM(repay_cash),0),COALESCE(SUM(repay_wechat),0),
+                      COALESCE(SUM(repay_alipay),0),
+                      COALESCE(SUM(fill_amount),0),COALESCE(SUM(fill_paid),0),
+                      COALESCE(SUM(fill_credit),0),COALESCE(SUM(fill_in),0),
+                      COALESCE(SUM(fill_out),0)
+               FROM daily_stat WHERE day>=? AND day<?""",
+            dayRange
         ).use { c ->
             if (c.moveToFirst()) {
                 count = c.getInt(0)
@@ -1046,16 +1205,21 @@ object Repo {
                 wechat = c.getDouble(3)
                 alipay = c.getDouble(4)
                 newCredit = c.getDouble(5)
+                soldQty = c.getInt(6)
+                repayCash = c.getDouble(7)
+                repayWechat = c.getDouble(8)
+                repayAlipay = c.getDouble(9)
+                fillAmount = c.getDouble(10)
+                fillPaid = c.getDouble(11)
+                fillCredit = c.getDouble(12)
+                fillIn = c.getInt(13)
+                fillOut = c.getInt(14)
             }
         }
-        var soldQty = 0
-        r().rawQuery(
-            "SELECT COALESCE(SUM(i.qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id" +
-                " WHERE b.ts>=? AND b.ts<?",
-            range
-        ).use { c -> if (c.moveToFirst()) soldQty = c.getInt(0) }
 
-        // 卖出去的分瓶种数量，例如「大瓶 15 · 小瓶 4」
+        // 卖出去的分瓶种数量，例如「大瓶 15 · 小瓶 4」。
+        // 这张按瓶种拆的数没有进汇总表（进的话每加一个瓶种都要多维护一列），
+        // 但它只在有单的那几天有数据，走 idx_bill_ts 只扫这段时间的单
         val soldMixParts = mutableListOf<String>()
         r().rawQuery(
             """SELECT COALESCE(t.name,'已删瓶种') AS n,SUM(i.qty) AS q
@@ -1068,56 +1232,11 @@ object Repo {
             while (c.moveToNext()) soldMixParts += "${c.getString(0)} ${c.getInt(1)}"
         }
 
-        // 这段时间收回的旧账，也按收款方式算进实收里
-        var repayCash = 0.0
-        var repayWechat = 0.0
-        var repayAlipay = 0.0
-        r().rawQuery(
-            "SELECT COALESCE(way,''),COALESCE(SUM(amount),0) FROM repay" +
-                " WHERE ts>=? AND ts<? GROUP BY 1",
-            range
-        ).use { c ->
-            while (c.moveToNext()) {
-                val way = c.getString(0)
-                val amt = c.getDouble(1)
-                when {
-                    way.contains("微信") -> repayWechat += amt
-                    way.contains("支付宝") -> repayAlipay += amt
-                    else -> repayCash += amt
-                }
-            }
-        }
-
-        var fillAmount = 0.0
-        var fillPaid = 0.0
-        var fillCredit = 0.0
-        r().rawQuery(
-            "SELECT COALESCE(SUM(amount),0),COALESCE(SUM(paid),0),COALESCE(SUM(credit),0) FROM fill" +
-                " WHERE ts>=? AND ts<?",
-            range
-        ).use { c ->
-            if (c.moveToFirst()) {
-                fillAmount = c.getDouble(0)
-                fillPaid = c.getDouble(1)
-                fillCredit = c.getDouble(2)
-            }
-        }
-        var fillIn = 0
-        var fillOut = 0
-        r().rawQuery(
-            """SELECT COALESCE(SUM(i.qty_in),0),COALESCE(SUM(i.qty_out),0)
-               FROM fill_item i JOIN fill f ON f.id=i.fill_id
-               WHERE f.ts>=? AND f.ts<?""",
-            range
-        ).use { c -> if (c.moveToFirst()) { fillIn = c.getInt(0); fillOut = c.getInt(1) } }
-
+        // 客户总欠款：直接读余额表，一个客户一行
         var debtTotal = 0.0
         var debtCount = 0
         r().rawQuery(
-            """SELECT COALESCE(SUM(d),0),COUNT(*) FROM (
-                 SELECT (SELECT COALESCE(SUM(credit),0) FROM bill WHERE customer_id=c.id)
-                      - (SELECT COALESCE(SUM(amount),0) FROM repay WHERE customer_id=c.id) AS d
-                 FROM customer c) WHERE d>0.001""", null
+            "SELECT COALESCE(SUM(debt),0),COUNT(*) FROM cust_balance WHERE debt>0.001", null
         ).use { c ->
             if (c.moveToFirst()) {
                 debtTotal = c.getDouble(0)
@@ -1126,7 +1245,7 @@ object Repo {
         }
 
         val st = stock()
-        return DayReport(
+        DayReport(
             billCount = count,
             saleTotal = saleTotal,
             soldQty = soldQty,
@@ -1313,5 +1432,193 @@ object Repo {
             while (c.moveToNext()) out[c.getLong(0)] = c.getInt(1)
         }
         return out
+    }
+
+    // ---------- 汇总表维护（daily_stat / cust_balance） ----------
+    //
+    // 这两张表只是「算好的缓存」，真数据永远在 bill / repay / fill 这些原表里。
+    // 所以写入原则很简单：改了哪天的数据就重算那一天，动了哪个客户就重算那个客户。
+    // 导入、迁移这种大动作走 [rebuildStatsOn] 整份重建，几百毫秒就能补齐。
+
+    private val DAY_MS = 86400000L
+
+    /** 重算某一天（按任意时间戳定位到当天 0 点） */
+    private fun rebuildDay(db: android.database.sqlite.SQLiteDatabase, anyTs: Long) {
+        val start = dayStartOf(anyTs)
+        val end = start + DAY_MS
+        val a = start.toString()
+        val b = end.toString()
+
+        val cv = ContentValues().apply { put("day", start) }
+        fun put(key: String, v: Any?) {
+            when (v) {
+                is Int -> cv.put(key, v)
+                is Long -> cv.put(key, v)
+                is Double -> cv.put(key, v)
+                else -> cv.put(key, 0)
+            }
+        }
+
+        fun one(sql: String, apply: (Cursor) -> Unit) {
+            db.rawQuery(sql, arrayOf(a, b)).use { c -> if (c.moveToFirst()) apply(c) }
+        }
+
+        one("SELECT COUNT(*),COALESCE(SUM(total),0),COALESCE(SUM(cash),0)," +
+            "COALESCE(SUM(wechat),0),COALESCE(SUM(alipay),0),COALESCE(SUM(credit),0)" +
+            " FROM bill WHERE ts>=? AND ts<?") { c ->
+            put("bill_cnt", c.getInt(0))
+            put("sale", c.getDouble(1))
+            put("cash", c.getDouble(2))
+            put("wechat", c.getDouble(3))
+            put("alipay", c.getDouble(4))
+            put("credit", c.getDouble(5))
+        }
+        one("SELECT COALESCE(SUM(i.qty),0) FROM bill_item i JOIN bill bl ON bl.id=i.bill_id" +
+            " WHERE bl.ts>=? AND bl.ts<?") { c -> put("sold_qty", c.getInt(0)) }
+        // 收款按方式拆开：和报表里「收回旧账」那一行的口径保持一致
+        var repayAll = 0.0
+        var rc = 0.0
+        var rw = 0.0
+        var ra = 0.0
+        db.rawQuery(
+            "SELECT COALESCE(way,''),COALESCE(SUM(amount),0) FROM repay" +
+                " WHERE ts>=? AND ts<? GROUP BY 1",
+            arrayOf(a, b)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val way = c.getString(0)
+                val amt = c.getDouble(1)
+                repayAll += amt
+                when {
+                    way.contains("微信") -> rw += amt
+                    way.contains("支付宝") -> ra += amt
+                    else -> rc += amt
+                }
+            }
+        }
+        put("repay_amount", repayAll)
+        put("repay_cash", rc)
+        put("repay_wechat", rw)
+        put("repay_alipay", ra)
+
+        one("SELECT COALESCE(SUM(amount),0),COALESCE(SUM(paid),0),COALESCE(SUM(credit),0)" +
+            " FROM fill WHERE ts>=? AND ts<?") { c ->
+            put("fill_amount", c.getDouble(0))
+            put("fill_paid", c.getDouble(1))
+            put("fill_credit", c.getDouble(2))
+        }
+        one("SELECT COALESCE(SUM(i.qty_in),0),COALESCE(SUM(i.qty_out),0)" +
+            " FROM fill_item i JOIN fill f ON f.id=i.fill_id WHERE f.ts>=? AND f.ts<?") { c ->
+            put("fill_in", c.getInt(0))
+            put("fill_out", c.getInt(1))
+        }
+        one("SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE ts>=? AND ts<?") { c ->
+            put("er_qty", c.getInt(0))
+        }
+        one("SELECT COALESCE(SUM(full_delta),0),COALESCE(SUM(empty_delta),0)" +
+            " FROM stock_adj WHERE ts>=? AND ts<?") { c ->
+            put("adj_full", c.getInt(0))
+            put("adj_empty", c.getInt(1))
+        }
+
+        db.delete("daily_stat", "day=?", arrayOf(a))
+        db.insertOrThrow("daily_stat", null, cv)
+    }
+
+    /** 重算一个客户的欠款 / 欠瓶 */
+    private fun rebuildCustomer(db: android.database.sqlite.SQLiteDatabase, customerId: Long) {
+        val id = arrayOf(customerId.toString())
+        var debt = 0.0
+        var bottles = 0
+        db.rawQuery(
+            """SELECT
+                 (SELECT COALESCE(SUM(credit),0) FROM bill WHERE customer_id=?)
+               - (SELECT COALESCE(SUM(amount),0) FROM repay WHERE customer_id=?)""",
+            arrayOf(customerId.toString(), customerId.toString())
+        ).use { c -> if (c.moveToFirst()) debt = c.getDouble(0) }
+        db.rawQuery(
+            """SELECT
+                 (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
+                    WHERE b.customer_id=?)
+               - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=?)""",
+            arrayOf(customerId.toString(), customerId.toString())
+        ).use { c -> if (c.moveToFirst()) bottles = c.getInt(0) }
+        db.insertWithOnConflict(
+            "cust_balance", null,
+            ContentValues().apply {
+                put("customer_id", customerId)
+                put("debt", debt)
+                put("bottles", bottles)
+            },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /** 整份重算。迁移、导入、删客户之后用；几万条也就几十毫秒。 */
+    fun rebuildStatsOn(db: android.database.sqlite.SQLiteDatabase) {
+        db.execSQL("DELETE FROM daily_stat")
+        val days = HashSet<Long>()
+        db.rawQuery(
+            """SELECT ts FROM bill UNION SELECT ts FROM fill
+               UNION SELECT ts FROM empty_return UNION SELECT ts FROM stock_adj
+               UNION SELECT ts FROM repay""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) days += dayStartOf(c.getLong(0))
+        }
+        days.forEach { rebuildDay(db, it) }
+
+        db.execSQL("DELETE FROM cust_balance")
+        val ids = mutableListOf<Long>()
+        db.rawQuery("SELECT id FROM customer", null).use { c ->
+            while (c.moveToNext()) ids += c.getLong(0)
+        }
+        ids.forEach { rebuildCustomer(db, it) }
+    }
+
+    /** 对外入口：自己开事务整份重算 */
+    fun rebuildStats() {
+        val db = w()
+        db.beginTransaction()
+        try {
+            rebuildStatsOn(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        invalidate()
+    }
+
+    /**
+     * 启动时补一次：老库升级上来、或者哪次导入没算全，汇总表可能缺行。
+     * 检查很便宜（两个 COUNT），真的缺了才整份重建。
+     */
+    fun ensureStats() {
+        try {
+            val db = w()
+            val custMissing = db.rawQuery(
+                """SELECT COUNT(*) FROM customer c
+                   LEFT JOIN cust_balance b ON b.customer_id=c.id WHERE b.customer_id IS NULL""",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            val custExtra = db.rawQuery(
+                """SELECT COUNT(*) FROM cust_balance b
+                   LEFT JOIN customer c ON c.id=b.customer_id WHERE c.id IS NULL""",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            val dayReal = db.rawQuery(
+                """SELECT COUNT(*) FROM (
+                     SELECT date(ts/1000,'unixepoch','localtime') d FROM bill
+                     UNION SELECT date(ts/1000,'unixepoch','localtime') FROM fill
+                     UNION SELECT date(ts/1000,'unixepoch','localtime') FROM empty_return
+                     UNION SELECT date(ts/1000,'unixepoch','localtime') FROM stock_adj
+                     UNION SELECT date(ts/1000,'unixepoch','localtime') FROM repay)""",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            val dayStat = db.rawQuery("SELECT COUNT(*) FROM daily_stat", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            if (custMissing > 0 || custExtra > 0 || dayReal != dayStat) rebuildStats()
+        } catch (e: Exception) {
+        }
     }
 }

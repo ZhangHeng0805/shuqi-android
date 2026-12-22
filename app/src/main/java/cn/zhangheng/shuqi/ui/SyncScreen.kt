@@ -90,6 +90,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
     // 客机：拉下来的这份数据是不是加密的、用的哪个 key
     var pendingKey by remember { mutableStateOf("") }
 
+    // 进度条：主机打包/发送、客机接收/导入，各一条
+    var hostProg by remember { mutableStateOf<TaskProgress?>(null) }
+    var recvProg by remember { mutableStateOf<TaskProgress?>(null) }
+    var importProg by remember { mutableStateOf<TaskProgress?>(null) }
+    val hostBridge = remember { progressBridge { hostProg = it } }
+    val recvBridge = remember { progressBridge { recvProg = it } }
+    val importBridge = remember { progressBridge { importProg = it } }
+
     fun say(text: String) {
         android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
     }
@@ -111,10 +119,10 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         val key = cn.zhangheng.shuqi.data.BackupCrypto.sessionKey()
         sessionKey = key
         hostCode = cn.zhangheng.shuqi.data.BackupCrypto.pairCode(key)
-        val s = LanServer({
+        val s = LanServer({ step ->
             // 数据在发出去之前就加密好：同一 Wi-Fi 抓包也只是一串密文
-            cn.zhangheng.shuqi.data.BackupCrypto.encrypt(Backup.exportJson(picked.toSet()), key)
-        }, key)
+            cn.zhangheng.shuqi.data.BackupCrypto.encrypt(Backup.exportJson(picked.toSet(), step), key)
+        }, key) { ph, d, t -> hostBridge(TaskProgress(ph, d, t)) }
         val ip = s.start { line ->
             logs.add(0, line)
             if (logs.size > 6) logs.removeAt(logs.lastIndex)
@@ -145,6 +153,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
     fun fetch(url: String) {
         loading = true
         msg = null
+        recvProg = TaskProgress("正在连接对面的手机…", 0, 0)
         pendingFrom = url.substringAfter("http://").substringBefore("/")
         val key = url.substringAfter("k=", "").substringBefore("&")
         scope.launch {
@@ -153,14 +162,34 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                 val text = try {
                     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
-                        readTimeout = 10000
+                        readTimeout = 30000
                         requestMethod = "GET"
                     }
                     val code = conn.responseCode
-                    val body = (if (code == 200) conn.inputStream else conn.errorStream)
-                        ?.bufferedReader()?.use { it.readText() }
+                    val stream = if (code == 200) conn.inputStream else conn.errorStream
+                    // 边上边报进度：几万单的备份有几百 KB 到几 MB，一次 readText 会像卡死
+                    val buf = ByteArray(32 * 1024)
+                    val out = java.io.ByteArrayOutputStream()
+                    var read = 0L
+                    val expect = conn.contentLengthLong
+                    stream?.use { ins ->
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            read += n
+                            recvBridge(
+                                if (expect > 0L) TaskProgress(
+                                    "正在接收数据…", read, expect, read
+                                ) else TaskProgress("正在接收数据…", 0, 0, read)
+                            )
+                        }
+                    }
                     conn.disconnect()
-                    if (code == 200) body else null
+                    if (code == 200) {
+                        recvBridge(TaskProgress("正在解密…", 1, 1))
+                        out.toByteArray().toString(Charsets.UTF_8)
+                    } else null
                 } catch (e: Exception) {
                     null
                 }
@@ -185,6 +214,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             val okKey = res.second
             val err = res.third
             loading = false
+            recvProg = null
             if (err != null) {
                 msg = err
                 return@launch
@@ -202,6 +232,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         if (loading) return
         loading = true
         msg = if (replaceTypes.isNotEmpty()) "正在整份覆盖导入…" else "正在合并导入…"
+        importProg = TaskProgress(if (replaceTypes.isNotEmpty()) "正在覆盖导入…" else "正在合并导入…", 0, 0)
         scope.launch {
             val res = runCatching {
                 withContext(Dispatchers.IO) {
@@ -211,10 +242,13 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                     }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
                     // 覆盖会先清空，动手前自动留一份现场
                     val snap = if (replaceTypes.isNotEmpty()) Backup.snapshot("同步覆盖前") else ""
-                    snap to Backup.importJson(json, scopes, replaceTypes.intersect(scopes))
+                    snap to Backup.importJson(json, scopes, replaceTypes.intersect(scopes)) { ph, d, t ->
+                        importBridge(TaskProgress(ph, d, t))
+                    }
                 }
             }
             loading = false
+            importProg = null
             pendingJson = null
             pendingKey = ""
             res.onSuccess { (snap, r) ->
@@ -351,6 +385,12 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                             modifier = Modifier.weight(1f)
                         ) { Text("停止同步") }
                     }
+                    // 对方连上来之后：打包 + 往网上写，全程都在这儿看进度
+                    val hp = hostProg
+                    if (hp != null && sentTo.isBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        ProgressPanel(hp, Blue)
+                    }
                     if (logs.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         logs.forEach { l ->
@@ -388,11 +428,16 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                 ) { Text(if (loading) "正在拉数据…" else "扫主机二维码") }
                 if (loading) {
                     Spacer(Modifier.height(8.dp))
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Blue,
-                        strokeWidth = 2.dp
-                    )
+                    val p = importProg ?: recvProg
+                    if (p != null) {
+                        ProgressPanel(p, Blue)
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Blue,
+                            strokeWidth = 2.dp
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Hint(

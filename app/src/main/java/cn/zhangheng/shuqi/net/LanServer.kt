@@ -1,5 +1,6 @@
 package cn.zhangheng.shuqi.net
 
+import cn.zhangheng.shuqi.data.Step
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -15,8 +16,15 @@ import java.util.Locale
  * 起在随机端口上，token 每次现生成；payload 已用 KEY 加密，
  * 就算别人在同一 Wi-Fi 里抓包，拿到的也是密文。
  * 而且只服务一次：数据发出去就自动停，想再发得重新开。
+ *
+ * onProgress 非空时把整体进度压成 0~100：打包占 0~40，往网上写占 40~100。
+ * 几万单的备份在慢速 Wi-Fi 上要传十几秒，不画进度条对方以为没反应。
  */
-class LanServer(private val payload: () -> String, private val key: String = "") {
+class LanServer(
+    private val payload: (Step?) -> String,
+    private val key: String = "",
+    private val onProgress: Step? = null
+) {
 
     private var server: ServerSocket? = null
     private var thread: Thread? = null
@@ -91,11 +99,15 @@ class LanServer(private val payload: () -> String, private val key: String = "")
 
         if (!ok) {
             write(client, 404, "{\"error\":\"not found\"}")
-            onEvent("$remote 连上来了，但地址/token 不对，已经拒绝")
+            onEvent("$remote 连上来了，但地址/token 不对，已经拒绝（收到 $path）")
             return
         }
-        val body = payload()
-        write(client, 200, body)
+        // 打包这一段算整体进度的前 40%，写网络算后 60%，进度条只往前走
+        val packStep: Step? = onProgress?.let { cb ->
+            { phase, done, total -> cb(phase, pct(done, total, 0, 40), 100L) }
+        }
+        val body = payload(packStep)
+        write(client, 200, body, onProgress)
         onEvent("已经把备份发给 $remote，客机那边点「合并导入」就行")
         // 只发一次：发完就关，别让服务一直开着等人来取
         running = false
@@ -105,7 +117,7 @@ class LanServer(private val payload: () -> String, private val key: String = "")
         }
     }
 
-    private fun write(client: Socket, code: Int, body: String) {
+    private fun write(client: Socket, code: Int, body: String, onProgress: Step? = null) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head = buildString {
             append("HTTP/1.1 $code OK\r\n")
@@ -116,7 +128,21 @@ class LanServer(private val payload: () -> String, private val key: String = "")
         }
         BufferedOutputStream(client.getOutputStream()).use { out ->
             out.write(head.toByteArray(Charsets.ISO_8859_1))
-            out.write(bytes)
+            if (onProgress == null) {
+                out.write(bytes)
+            } else {
+                // 分块写：大文件一次 write 出去，中间完全没法报进度
+                val size = bytes.size
+                val sizeL = size.toLong().coerceAtLeast(1L)
+                var sent = 0
+                while (sent < size) {
+                    val n = minOf(32 * 1024, size - sent)
+                    out.write(bytes, sent, n)
+                    sent += n
+                    out.flush()
+                    onProgress("正在发送给对面的手机…", pct(sent.toLong(), sizeL, 40, 100), 100L)
+                }
+            }
             out.flush()
         }
     }
@@ -151,5 +177,10 @@ class LanServer(private val payload: () -> String, private val key: String = "")
         }
 
         fun formatHost(ip: String, port: Int) = String.format(Locale.CHINA, "%s:%d", ip, port)
+
+        /** 把 [done]/[total] 折算到 [from]~[to] 这个百分比区间里 */
+        fun pct(done: Long, total: Long, from: Int, to: Int): Long =
+            if (total <= 0L) to.toLong()
+            else from + (to - from) * done.coerceIn(0L, total) / total
     }
 }

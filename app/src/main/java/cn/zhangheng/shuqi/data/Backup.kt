@@ -8,6 +8,10 @@ import org.json.JSONObject
  * 备份 / 同步。备份是一份自包含的 JSON（瓶种、客户都按名字写），
  * 所以换手机、发给另一台手机导入都能直接对上，不依赖自增 id。
  */
+
+/** 耗时活儿报进度用：阶段名、已完成、总数 */
+typealias Step = (phase: String, done: Long, total: Long) -> Unit
+
 object Backup {
 
     const val TYPES = "types"
@@ -125,13 +129,31 @@ object Backup {
 
     // ---------------- 导出 ----------------
 
-    fun exportJson(scope: Set<String>): String {
+    /**
+     * 导出整份备份。onProgress 传 null 就是闷头干；
+     * 传了的话按「已经打包多少条 / 一共多少条」回报，页面上画进度条。
+     * 几万单时序列化要几秒，没有进度条用户会以为卡死了。
+     */
+    fun exportJson(scope: Set<String>, onProgress: Step? = null): String {
         val db = Repo.db()
         val root = JSONObject()
         root.put("app", "shuqi-gas")
         root.put("version", 1)
         root.put("exportedAt", System.currentTimeMillis())
         root.put("scope", JSONArray(scope.toList()))
+
+        // 总数按各类条数先估出来（瓶种单独算一类），进度条才有分母
+        val cnt = counts()
+        val total = (if (scope.contains(TYPES) || scope.contains(BILLS) || scope.contains(FILLS))
+            (cnt[TYPES] ?: 0) else 0) +
+            scope.filter { it != TYPES }.sumOf { (cnt[it] ?: 0) }
+        var done = 0L
+        fun tick(label: String) {
+            done++
+            if (onProgress != null && (done % 50L == 0L || done >= total)) {
+                onProgress(label, done, total.toLong())
+            }
+        }
 
         // 瓶种：只要备份里可能出现开单/充气，就把瓶种带上，否则对面认不出名字
         val withTypes = scope.contains(TYPES) || scope.contains(BILLS) || scope.contains(FILLS)
@@ -151,6 +173,7 @@ object Backup {
                             .put("sort", c.getInt(4))
                             .put("active", c.getInt(5) == 1)
                     )
+                    tick("正在打包 ${label(TYPES)}")
                 }
             }
             root.put("types", arr)
@@ -194,6 +217,7 @@ object Backup {
                     o.put("phones", phones)
                     o.put("addrs", addrs)
                     arr.put(o)
+                    tick("正在打包 ${label(CUSTOMERS)}")
                 }
             }
             root.put("customers", arr)
@@ -247,6 +271,7 @@ object Backup {
                     o.put("items", items)
                     o.put("empties", empties)
                     arr.put(o)
+                    tick("正在打包 ${label(BILLS)}")
                 }
             }
             root.put("bills", arr)
@@ -269,6 +294,7 @@ object Backup {
                             .put("qty", c.getInt(2))
                             .put("ts", c.getLong(3))
                     )
+                    tick("正在打包 ${label(BILLS)}")
                 }
             }
             root.put("emptyReturns", lone)
@@ -291,6 +317,7 @@ object Backup {
                         .put("way", c.getString(5) ?: "")
                     if (!c.isNull(4)) o.put("billTs", c.getLong(4))
                     arr.put(o)
+                    tick("正在打包 ${label(REPAYS)}")
                 }
             }
             root.put("repays", arr)
@@ -328,6 +355,7 @@ object Backup {
                     }
                     o.put("items", items)
                     arr.put(o)
+                    tick("正在打包 ${label(FILLS)}")
                 }
             }
             root.put("fills", arr)
@@ -347,6 +375,7 @@ object Backup {
                             .put("full", c.getInt(1))
                             .put("empty", c.getInt(2))
                     )
+                    tick("正在打包 ${label(STOCK)}")
                 }
             }
             root.put("openings", arr)
@@ -368,6 +397,7 @@ object Backup {
                             .put("kind", c.getString(4))
                             .put("note", c.getString(5))
                     )
+                    tick("正在打包 ${label(STOCK)}")
                 }
             }
             root.put("stockAdjs", adjs)
@@ -387,6 +417,7 @@ object Backup {
                             .put("note", c.getString(5))
                             .put("ts", c.getLong(6))
                     )
+                    tick("正在打包 ${label(CASH)}")
                 }
             }
             root.put("cashDays", dayArr)
@@ -401,11 +432,14 @@ object Backup {
                             .put("amount", c.getDouble(2))
                             .put("note", c.getString(3))
                     )
+                    tick("正在打包 ${label(CASH)}")
                 }
             }
             root.put("cashOuts", outArr)
         }
 
+        // 最后一步是把整棵树序列化 + 算校验值，数据大时这一步最慢，单独报一下
+        onProgress?.invoke("正在生成文件…", total.toLong(), total.toLong())
         return seal(root)
     }
 
@@ -420,14 +454,22 @@ object Backup {
         return root.toString(1)
     }
 
-    /** 自动快照：覆盖导入前 / 每天首次打开时留一份整库备份，存在应用私有目录，只留最近 5 份 */
+    /**
+     * 自动快照：覆盖导入前 / 每天首次打开时留一份整库备份，存在应用私有目录，只留最近 5 份。
+     *
+     * 存成 gzip：几万单的备份是几 MB 的 JSON，压完只剩十分之一，
+     * 留 5 份也不会把手机空间吃掉。导入端会按文件头自动认出压缩过没有。
+     */
     fun snapshot(tag: String = "auto"): String {
         return try {
             val dir = java.io.File(Repo.appContext().filesDir, "auto-backup").apply { mkdirs() }
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.CHINA)
                 .format(java.util.Date())
-            val f = java.io.File(dir, "快照-$tag-$stamp.json")
-            f.writeText(exportJson(ALL.toSet()))
+            val f = java.io.File(dir, "快照-$tag-$stamp.json.gz")
+            val text = exportJson(ALL.toSet())
+            java.util.zip.GZIPOutputStream(f.outputStream().buffered()).use { gz ->
+                gz.write(text.toByteArray(Charsets.UTF_8))
+            }
             // 按文件时间排，不能按文件名：文件名里 tag 在时间前面，
             // 「每日」和「覆盖前」混在一起时字典序会把新的误删
             dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
@@ -435,6 +477,51 @@ object Backup {
         } catch (e: Exception) {
             ""
         }
+    }
+
+    /** 读一份备份文件：gzip 的自动解开，老的纯文本照旧读 */
+    fun decodeBytes(bytes: ByteArray): String {
+        if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+            return java.util.zip.GZIPInputStream(bytes.inputStream())
+                .bufferedReader().use { it.readText() }
+        }
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    fun decodeFile(f: java.io.File): String? = try {
+        decodeBytes(f.readBytes())
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * 整理数据库：删掉的数据会在文件里留下空洞，WAL 日志也会越滚越大。
+     * VACUUM 把空洞收回去，再把 WAL 合并回主库。数据多的时候要几秒，得在后台线程跑。
+     */
+    fun vacuum(): Pair<Boolean, String> {
+        val ctx = Repo.appContext()
+        val dbFile = ctx.getDatabasePath("gas.db")
+        fun size(): Long =
+            dbFile.length() + java.io.File(dbFile.path + "-wal").length()
+        val before = size()
+        return try {
+            val db = Repo.db()
+            // WAL 先并回主库，否则 vac 完日志还挂在那儿，体积看不出变化
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            db.execSQL("VACUUM")
+            Repo.invalidate()
+            val after = size()
+            true to "已整理：${humanSize(before)} → ${humanSize(after)}"
+        } catch (e: Exception) {
+            false to "整理失败：${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    fun humanSize(n: Long): String = when {
+        n >= 1024L * 1024 * 1024 -> String.format(java.util.Locale.CHINA, "%.1f GB", n / 1073741824.0)
+        n >= 1024L * 1024 -> String.format(java.util.Locale.CHINA, "%.1f MB", n / 1048576.0)
+        n >= 1024L -> String.format(java.util.Locale.CHINA, "%.0f KB", n / 1024.0)
+        else -> "$n B"
     }
 
     fun latestSnapshots(limit: Int = 5): List<java.io.File> {
@@ -458,13 +545,20 @@ object Backup {
         val stockAdj: Int = 0
     )
 
-    fun importJson(json: String, scope: Set<String>, replace: Boolean): Result =
-        importJson(json, scope, if (replace) scope else emptySet())
+    fun importJson(json: String, scope: Set<String>, replace: Boolean, onProgress: Step? = null): Result =
+        importJson(json, scope, if (replace) scope else emptySet(), onProgress)
 
     /**
      * 逐类导入：replaceTypes 里的种类先清空再写（覆盖），其余按合并处理。
+     * onProgress 非空时按「已写多少条 / 一共多少条」回报，导入几万单要几十秒，
+     * 没进度条用户只会以为卡死了。
      */
-    fun importJson(json: String, scope: Set<String>, replaceTypes: Set<String>): Result {
+    fun importJson(
+        json: String,
+        scope: Set<String>,
+        replaceTypes: Set<String>,
+        onProgress: Step? = null
+    ): Result {
         val root = try {
             JSONObject(json)
         } catch (e: Exception) {
@@ -491,6 +585,18 @@ object Backup {
         var newAdjs = 0
         var newCash = 0
         var skipped = 0
+        // 进度条的分母：这份文件里总共有多少条
+        val grandTotal = listOf(
+            "customers", "bills", "emptyReturns", "repays",
+            "fills", "openings", "stockAdjs", "cashDays", "cashOuts"
+        ).sumOf { root.optJSONArray(it)?.length() ?: 0 }
+        var done = 0L
+        fun tick(label: String) {
+            done++
+            if (onProgress != null && (done % 25L == 0L || done >= grandTotal)) {
+                onProgress(label, done, grandTotal.toLong().coerceAtLeast(done))
+            }
+        }
         // 收款靠「客户+单据时间」重新挂到单上，备份里不存自增 id
         val billKey = mutableMapOf<String, Long>()
 
@@ -531,6 +637,49 @@ object Backup {
                 }
             }
 
+            // 这几张表会有几万条。原先是每写一条就回库查一次「是不是已经有了」，
+            // 一份五万单的备份就是十万次查询，导入能慢到让人以为卡死了。
+            // 现在先把「库里已有什么」一次性读进内存，之后对着内存判重，插进去的顺手记上。
+            val custByName = HashMap<String, Long>()
+            val billTsByCust = HashMap<Long, HashSet<Long>>()
+            val repayKeys = HashSet<String>()
+            val fillKeys = HashSet<String>()
+            val erKeys = HashSet<String>()
+            val adjKeys = HashSet<String>()
+            db.rawQuery("SELECT id,name FROM customer ORDER BY id", null).use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(1)
+                    if (!custByName.containsKey(name)) custByName[name] = c.getLong(0)
+                }
+            }
+            db.rawQuery("SELECT customer_id,ts FROM bill", null).use { c ->
+                while (c.moveToNext()) {
+                    billTsByCust.getOrPut(c.getLong(0)) { HashSet() }.add(c.getLong(1))
+                }
+            }
+            db.rawQuery("SELECT customer_id,ts,amount FROM repay", null).use { c ->
+                while (c.moveToNext()) {
+                    repayKeys.add("${c.getLong(0)}|${c.getLong(1)}|${c.getDouble(2)}")
+                }
+            }
+            db.rawQuery("SELECT ts,amount FROM fill", null).use { c ->
+                while (c.moveToNext()) fillKeys.add("${c.getLong(0)}|${c.getDouble(1)}")
+            }
+            db.rawQuery(
+                "SELECT customer_id,type_id,ts,qty FROM empty_return WHERE bill_id IS NULL", null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    erKeys.add("${c.getLong(0)}|${c.getLong(1)}|${c.getLong(2)}|${c.getInt(3)}")
+                }
+            }
+            db.rawQuery(
+                "SELECT type_id,ts,full_delta,empty_delta FROM stock_adj", null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    adjKeys.add("${c.getLong(0)}|${c.getLong(1)}|${c.getInt(2)}|${c.getInt(3)}")
+                }
+            }
+
             fun typeId(name: String, weight: Double? = null, sell: Double? = null,
                        fill: Double? = null, sort: Int? = null, active: Boolean? = null): Long {
                 val exist = db.rawQuery(
@@ -560,9 +709,7 @@ object Backup {
             }
 
             fun customerId(name: String, note: String? = null, createdAt: Long? = null): Long {
-                val exist = db.rawQuery(
-                    "SELECT id FROM customer WHERE name=? ORDER BY id LIMIT 1", arrayOf(name)
-                ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+                val exist = custByName[name] ?: 0L
                 if (exist > 0L) {
                     if (!note.isNullOrBlank()) {
                         val cv = ContentValues().apply { put("note", note) }
@@ -576,7 +723,9 @@ object Backup {
                     put("created_at", createdAt ?: System.currentTimeMillis())
                 }
                 newCustomers++
-                return db.insert("customer", null, cv)
+                val id = db.insert("customer", null, cv)
+                if (id > 0L) custByName[name] = id
+                return id
             }
 
             root.optJSONArray("types")?.let { arr ->
@@ -596,9 +745,7 @@ object Backup {
                         val o = arr.getJSONObject(i)
                         val name = o.optString("name")
                         if (name.isBlank()) continue
-                        val before = db.rawQuery(
-                            "SELECT COUNT(*) FROM customer WHERE name=?", arrayOf(name)
-                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                        val before = if (custByName.containsKey(name)) 1 else 0
                         val cid = customerId(
                             name, o.optString("note"),
                             o.optLong("createdAt", System.currentTimeMillis())
@@ -646,6 +793,7 @@ object Backup {
                                 })
                             }
                         }
+                        tick("正在写入 ${label(CUSTOMERS)}")
                     }
                 }
             }
@@ -657,12 +805,10 @@ object Backup {
                         val cname = o.optString("customer")
                         if (cname.isBlank()) continue
                         val cid = customerId(cname)
+                        tick("正在写入 ${label(BILLS)}")
                         val ts = o.optLong("ts", System.currentTimeMillis())
-                        val dup = db.rawQuery(
-                            "SELECT COUNT(*) FROM bill WHERE customer_id=? AND ts=?",
-                            arrayOf(cid.toString(), ts.toString())
-                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                        if (dup > 0) {
+                        val seen = billTsByCust.getOrPut(cid) { HashSet() }
+                        if (!seen.add(ts)) {
                             skipped++
                             continue
                         }
@@ -727,18 +873,14 @@ object Backup {
                     val o = arr.getJSONObject(i)
                     val cname = o.optString("customer")
                     if (cname.isBlank()) continue
+                    tick("正在写入 空瓶回收")
                     val qty = o.optInt("qty")
                     if (qty <= 0) continue
                     val ts = o.optLong("ts", 0L)
                     if (ts <= 0L) continue
                     val cid = customerId(cname)
                     val tid = typeId(o.optString("type"))
-                    val dup = db.rawQuery(
-                        """SELECT COUNT(*) FROM empty_return
-                           WHERE customer_id=? AND type_id=? AND ts=? AND qty=? AND bill_id IS NULL""",
-                        arrayOf(cid.toString(), tid.toString(), ts.toString(), qty.toString())
-                    ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                    if (dup > 0) {
+                    if (!erKeys.add("$cid|$tid|$ts|$qty")) {
                         skipped++
                         continue
                     }
@@ -759,13 +901,10 @@ object Backup {
                         if (cname.isBlank()) continue
                         val cid = customerId(cname)
                         val ts = o.optLong("ts", System.currentTimeMillis())
+                        tick("正在写入 ${label(REPAYS)}")
                         val amount = o.optDouble("amount", 0.0)
                         if (amount <= 0.0) continue
-                        val dup = db.rawQuery(
-                            "SELECT COUNT(*) FROM repay WHERE customer_id=? AND ts=? AND amount=?",
-                            arrayOf(cid.toString(), ts.toString(), amount.toString())
-                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                        if (dup > 0) {
+                        if (!repayKeys.add("$cid|$ts|$amount")) {
                             skipped++
                             continue
                         }
@@ -794,12 +933,9 @@ object Backup {
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
                         val ts = o.optLong("ts", System.currentTimeMillis())
+                        tick("正在写入 ${label(FILLS)}")
                         val amount = o.optDouble("amount", 0.0)
-                        val dup = db.rawQuery(
-                            "SELECT COUNT(*) FROM fill WHERE ts=? AND amount=?",
-                            arrayOf(ts.toString(), amount.toString())
-                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                        if (dup > 0) {
+                        if (!fillKeys.add("$ts|$amount")) {
                             skipped++
                             continue
                         }
@@ -839,6 +975,7 @@ object Backup {
             if (scope.contains(STOCK)) {
                 root.optJSONArray("openings")?.let { arr ->
                     for (i in 0 until arr.length()) {
+                        tick("正在写入 ${label(STOCK)}")
                         val o = arr.getJSONObject(i)
                         val tid = typeId(o.optString("type"))
                         val full = o.optInt("full")
@@ -869,17 +1006,13 @@ object Backup {
                 root.optJSONArray("stockAdjs")?.let { arr ->
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
+                        tick("正在写入 ${label(STOCK)}")
                         val ts = o.optLong("ts", 0L)
                         val full = o.optInt("full")
                         val empty = o.optInt("empty")
                         if (ts <= 0L || (full == 0 && empty == 0)) continue
                         val tid = typeId(o.optString("type"))
-                        val dup = db.rawQuery(
-                            """SELECT COUNT(*) FROM stock_adj
-                               WHERE type_id=? AND ts=? AND full_delta=? AND empty_delta=?""",
-                            arrayOf(tid.toString(), ts.toString(), full.toString(), empty.toString())
-                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                        if (dup > 0) {
+                        if (!adjKeys.add("$tid|$ts|$full|$empty")) {
                             skipped++
                             continue
                         }
@@ -900,6 +1033,7 @@ object Backup {
                 root.optJSONArray("cashDays")?.let { arr ->
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
+                        tick("正在写入 ${label(CASH)}")
                         val day = o.optLong("day", 0L)
                         if (day <= 0L) continue
                         val now = Repo.todayStart()
@@ -937,6 +1071,7 @@ object Backup {
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
                         val ts = o.optLong("ts", 0L)
+                        tick("正在写入 ${label(CASH)}")
                         val amount = o.optDouble("amount", 0.0)
                         if (ts <= 0L || amount <= 0.0) continue
                         val dup = db.rawQuery(
@@ -958,11 +1093,16 @@ object Backup {
                 }
             }
 
+            // 数据整批换过一遍，汇总表整份重算（事务里做，和导入同生共死）
+            onProgress?.invoke("正在重建统计…", grandTotal.toLong(), grandTotal.toLong())
+            Repo.rebuildStatsOn(db)
             db.setTransactionSuccessful()
         } catch (e: Exception) {
             return Result(false, "导入中断：${e.message ?: e.javaClass.simpleName}，数据没动")
         } finally {
             db.endTransaction()
+            // 整库写完了，Repo 里缓存的聚合结果一并作废
+            Repo.invalidate()
         }
         val anythingReplaced = replaceTypes.isNotEmpty()
         val msg = buildString {

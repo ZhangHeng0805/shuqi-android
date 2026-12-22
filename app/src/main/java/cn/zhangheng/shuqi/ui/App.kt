@@ -136,7 +136,11 @@ fun App() {
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     val tab: (Route) -> Unit = { r -> stack.clear(); stack.add(r) }
     // 写库之后调它：页面把 DataRev.v 当查询 key，自己会重新取数，不再销毁整棵界面
-    val refresh: () -> Unit = { DataRev.bump() }
+    // Repo 那层的聚合结果也一并作废，别让下一屏读到旧数
+    val refresh: () -> Unit = {
+        Repo.invalidate()
+        DataRev.bump()
+    }
 
     val route = stack.last()
     val showTabs = route is Route.Home || route is Route.Customers ||
@@ -150,6 +154,17 @@ fun App() {
             stack.clear()
             stack.add(Route.Home)
             stack.add(Route.Detail(id))
+        }
+    }
+
+    // 汇总表兜底：老库升级、或哪次导入没算全，启动时补一次（检查便宜，缺了才重建）
+    // 顺手把 WAL 日志并回主库：日常写单都记在 -wal 里，长期不合并会白占几十 MB
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { Repo.ensureStats() }
+            runCatching {
+                Repo.db().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
         }
     }
 

@@ -143,6 +143,9 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     // 导出前设口令、导入密文时输口令
     var exportPass by remember { mutableStateOf<String?>(null) }
     var askPassFor by remember { mutableStateOf<String?>(null) }
+    // 导出/导入的进度：几万条时序列化和逐条写入都要十几秒，得让人看见在动
+    var taskProg by remember { mutableStateOf<TaskProgress?>(null) }
+    val taskBridge = remember { progressBridge { taskProg = it } }
 
     fun toggle(k: String) {
         if (picked.contains(k)) picked.remove(k) else picked.add(k)
@@ -173,12 +176,15 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         }
         if (busy) return
         busy = true
+        taskProg = TaskProgress("正在打包备份…", 0, 0)
         msg = "正在导出…（数据多时要几秒，别退出）"
         val scopeSet = picked.toSet()
         scope.launch {
             val res = runCatching {
                 kotlinx.coroutines.withContext(io) {
-                    val plain = Backup.exportJson(scopeSet)
+                    val plain = Backup.exportJson(scopeSet) { ph, d, t ->
+                        taskBridge(TaskProgress(ph, d, t))
+                    }
                     val body = if (pass.isBlank()) plain
                     else cn.zhangheng.shuqi.data.BackupCrypto.encrypt(plain, pass)
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date())
@@ -203,6 +209,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                 }
             }
             busy = false
+            taskProg = null
             res.onSuccess { (rec, plainOut) ->
                 recs.add(0, rec)
                 saveRecs(prefs, recs)
@@ -220,7 +227,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         scope.launch {
             val text = runCatching {
                 kotlinx.coroutines.withContext(io) {
-                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ctx.contentResolver.openInputStream(uri)?.use { Backup.decodeBytes(it.readBytes()) }
                 }
             }.getOrElse { e ->
                 msg = "读不了这个文件：${e.message ?: e.javaClass.simpleName}"
@@ -262,6 +269,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         val json = pendingJson ?: return
         if (busy) return
         busy = true
+        taskProg = TaskProgress(if (replace) "正在覆盖导入…" else "正在合并导入…", 0, 0)
         msg = if (replace) "正在整份覆盖导入…" else "正在合并导入…"
         val scopeSet = picked.toSet()
         scope.launch {
@@ -269,10 +277,13 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                 kotlinx.coroutines.withContext(io) {
                     // 覆盖会先清空，动手前自动留一份现场，导错了还能捞回来
                     val snap = if (replace) Backup.snapshot("覆盖前") else ""
-                    snap to Backup.importJson(json, scopeSet, replace)
+                    snap to Backup.importJson(json, scopeSet, replace) { ph, d, t ->
+                        taskBridge(TaskProgress(ph, d, t))
+                    }
                 }
             }
             busy = false
+            taskProg = null
             pendingJson = null
             res.onSuccess { (snap, r) ->
                 msg = if (r.ok && snap.isNotBlank()) {
@@ -291,8 +302,27 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         }
     }
 
-    fun copyPath(text: String) {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    fun doVacuum() {
+        if (busy) return
+        busy = true
+        msg = "正在整理数据库，数据多时要几秒，别退出…"
+        scope.launch {
+            val res = kotlinx.coroutines.withContext(io) { runCatching { Backup.vacuum() } }
+            busy = false
+            res.onSuccess { (ok, text) ->
+                msg = text
+                if (ok) {
+                    counts = Backup.counts()
+                    brief = Backup.brief()
+                    onChanged()
+                }
+            }.onFailure { e ->
+                msg = "整理失败：${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
+    fun copyPath(text: String) {        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("备份位置", text))
         msg = "位置已复制：$text"
     }
@@ -456,6 +486,33 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                 )
             }
 
+            CardBox {
+                SectionTitle("数据库维护")
+                Text(
+                    "删单、改单多了以后，库文件里会留下一堆空洞，既占空间也拖慢查询。" +
+                        "整理一次把这些空间收回去，顺便把写日志合并进主库。数据多时要几秒。",
+                    fontSize = 11.5.sp,
+                    color = Ink2,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { doVacuum() },
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (busy) "正在整理…" else "整理数据库（回收空间）") }
+            }
+
+            // 导出 / 导入进行中：一条进度条，几万条时也能看出在动
+            val tp = taskProg
+            if (tp != null) {
+                Spacer(Modifier.height(10.dp))
+                CardBox {
+                    ProgressPanel(tp, Blue)
+                }
+            }
+
             val m = msg
             if (m != null) {
                 Hint(m, Ok, OkSoft)
@@ -485,7 +542,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                                 Text(fileSize(f.length()), fontSize = 10.5.sp, color = Sub)
                             }
                             SmallChip3("还原这份") {
-                                val text = runCatching { f.readText() }.getOrNull()
+                                val text = Backup.decodeFile(f)
                                 if (text == null) {
                                     msg = "读不出来：${f.absolutePath}"
                                 } else {
