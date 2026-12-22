@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -300,30 +301,50 @@ private fun CustomerRow(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
+                    // 三行分三个层级：店名最重、电话次之、备注最轻且带一根竖线，
+                    // 原来电话和备注都是 11sp 同一档灰，读起来像两行并列的正文
                     Text(
                         c.name,
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
+                        color = InkDark,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        if (c.phone.isBlank()) "无电话" else c.phone,
-                        fontSize = 11.sp,
-                        color = Sub,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    // 备注里常写着门牌、口味、赊账习惯，列表里带一行省得每次都点进去看；
-                    // 只给一行，长了就省略号收掉
-                    if (c.note.isNotBlank()) {
+                    if (c.phone.isNotBlank()) {
                         Text(
-                            c.note,
-                            fontSize = 10.5.sp,
-                            color = Sub,
+                            c.phone,
+                            fontSize = 11.5.sp,
+                            color = Ink2,
+                            style = TNUM,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp)
                         )
+                    }
+                    // 备注里常写着门牌、口味、赊账习惯，带一行省得每次都点进去看；
+                    // 只给一行，长了省略号收掉。左边一根细竖线，跟电话区分开
+                    if (c.note.isNotBlank()) {
+                        Row(
+                            Modifier.padding(top = 3.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(top = 2.5.dp)
+                                    .width(2.dp)
+                                    .height(12.dp)
+                                    .background(Blue.copy(alpha = 0.35f), RoundedCornerShape(1.dp))
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                c.note,
+                                fontSize = 11.sp,
+                                color = Sub,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
