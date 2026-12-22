@@ -153,7 +153,12 @@ fun CustomersScreen(
                     stickyHeader(key = "h-open") {
                         LetterHead(
                             "未结算",
-                            "${openDebt.size} 户 · 共欠 ¥${money2(openDebt.sumOf { it.debt })}"
+                            buildString {
+                                append("${openDebt.size} 户 · 共欠 ¥${money2(openDebt.sumOf { it.debt })}")
+                                // 只欠瓶没欠钱的户也算未结算，标题里得把瓶数交代清楚，不然看不出在提醒什么
+                                val bottles = openDebt.sumOf { it.bottles }
+                                if (bottles != 0) append(" · 欠瓶 $bottles 只")
+                            }
                         )
                     }
                     items(openDebt, key = { "c${it.id}" }) { c ->
