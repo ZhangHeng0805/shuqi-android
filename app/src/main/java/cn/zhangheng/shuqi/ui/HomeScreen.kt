@@ -249,19 +249,11 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    "${rep.billCount} 单 · 卖出 ${rep.soldQty} 只 · 收回欠款 ¥${money2(rep.repayTotal)}",
+                    // 各收款方式在下面「今日收款构成」里已经有明细，这行只说单量和卖出去的瓶数
+                    "${rep.billCount} 单 · 卖出 ${rep.soldQty} 只",
                     fontSize = 11.sp,
                     color = Sub
                 )
-                Spacer(Modifier.height(10.dp))
-                Divider()
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    SmallKV("现金", "¥${money2(rep.cash)}", InkDark, Modifier.weight(1f))
-                    SmallKV("微信", "¥${money2(rep.wechat)}", InkDark, Modifier.weight(1f), TextAlign.Center)
-                    SmallKV("支付宝", "¥${money2(rep.alipay)}", InkDark, Modifier.weight(1f), TextAlign.Center)
-                    SmallKV("收回", "¥${money2(rep.repayTotal)}", Ok, Modifier.weight(1f), TextAlign.End)
-                }
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(10.dp))
