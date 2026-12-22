@@ -35,10 +35,20 @@ class LanServer(
     var token: String = ""
         private set
 
-    fun start(onEvent: (String) -> Unit): String? {
+    /** 这一轮是不是已经把数据发出去过了（发出去就不再接受第二次） */
+    var served: Boolean = false
+        private set
+
+    /**
+     * @param onEvent  过程日志，页面上滚一条条小字用它
+     * @param onServed 真的把整份数据写完并关掉服务之后回调，参数是对面的地址；
+     *                 页面据此把二维码标成「已作废」，别让人再拿这张码去扫
+     */
+    fun start(onEvent: (String) -> Unit, onServed: (String) -> Unit = {}): String? {
         stop()
         val ip0 = localIp() ?: return null
         this.ip = ip0
+        served = false
         return try {
             val ss = ServerSocket(0)
             server = ss
@@ -53,7 +63,7 @@ class LanServer(
                         break
                     }
                     try {
-                        handle(client, onEvent)
+                        handle(client, onEvent, onServed)
                     } catch (e: Exception) {
                         onEvent("有人连上来但没读完：${e.message ?: ""}")
                     } finally {
@@ -86,7 +96,11 @@ class LanServer(
 
     var ip: String = ""
 
-    private fun handle(client: Socket, onEvent: (String) -> Unit) {
+    private fun handle(
+        client: Socket,
+        onEvent: (String) -> Unit,
+        onServed: (String) -> Unit
+    ) {
         client.soTimeout = 6000
         val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.ISO_8859_1))
         val first = reader.readLine() ?: return
@@ -108,7 +122,10 @@ class LanServer(
         }
         val body = payload(packStep)
         write(client, 200, body, onProgress)
+        // 到这儿数据已经整份写进 socket 了：这张码从此刻起作废
+        served = true
         onEvent("已经把备份发给 $remote，客机那边点「合并导入」就行")
+        onServed(remote)
         // 只发一次：发完就关，别让服务一直开着等人来取
         running = false
         try {

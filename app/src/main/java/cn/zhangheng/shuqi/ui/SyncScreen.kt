@@ -123,14 +123,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             // 数据在发出去之前就加密好：同一 Wi-Fi 抓包也只是一串密文
             cn.zhangheng.shuqi.data.BackupCrypto.encrypt(Backup.exportJson(picked.toSet(), step), key)
         }, key) { ph, d, t -> hostBridge(TaskProgress(ph, d, t)) }
-        val ip = s.start { line ->
-            logs.add(0, line)
-            if (logs.size > 6) logs.removeAt(logs.lastIndex)
-            // 主机这边「发出去」也算一次同步完成，给个回执
-            if (line.contains("已经把备份发给")) {
-                sentTo = line.substringAfter("发给 ").substringBefore("，").trim()
-            }
-        }
+        val ip = s.start(
+            onEvent = { line ->
+                logs.add(0, line)
+                if (logs.size > 6) logs.removeAt(logs.lastIndex)
+            },
+            // 发完一次这张码就不能再用了：服务已经关了，页面把码标成作废
+            onServed = { remote -> sentTo = remote }
+        )
         if (ip == null) {
             msg = "连不上局域网：先让两台手机连同一个 Wi-Fi（或开热点让另一台连）"
             sessionKey = ""
@@ -148,6 +148,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         hostUrl = ""
         sessionKey = ""
         hostCode = ""
+        sentTo = ""
+        hostProg = null
+    }
+
+    /** 发完一轮后再要一份：旧码作废，重新开一个端口和 token */
+    fun restartHost() {
+        stopHost()
+        startHost()
     }
 
     fun fetch(url: String) {
@@ -342,6 +350,55 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("开启局域网同步") }
+                } else if (sentTo.isNotBlank()) {
+                    // 这张码已经用掉了：服务发完就自动关了，码在这儿直接标成作废
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFF1F3F7)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            Modifier.padding(vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("✓", fontSize = 32.sp, color = Sub, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "这张二维码已作废",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "数据已经发给 $sentTo，同步服务已自动停止",
+                                fontSize = 11.sp,
+                                color = Sub
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Hint(
+                        "二维码只能用一次。要再发一份，点「重新开启同步」会换新端口和新 token，旧码再也连不上。",
+                        Ink2,
+                        Color(0xFFF4F6FA)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { restartHost() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("重新开启同步") }
+                        OutlinedButton(
+                            onClick = { stopHost() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("关闭") }
+                    }
                 } else {
                     Box(
                         Modifier
@@ -385,29 +442,21 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                             modifier = Modifier.weight(1f)
                         ) { Text("停止同步") }
                     }
-                    // 对方连上来之后：打包 + 往网上写，全程都在这儿看进度
-                    val hp = hostProg
-                    if (hp != null && sentTo.isBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        ProgressPanel(hp, Blue)
+                }
+                // 对方连上来之后：打包 + 往网上写，全程都在这儿看进度
+                val hp = hostProg
+                if (hp != null && sentTo.isBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    ProgressPanel(hp, Blue)
+                }
+                if (logs.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    logs.forEach { l ->
+                        Text("· $l", fontSize = 10.5.sp, color = Ink2, lineHeight = 15.sp)
                     }
-                    if (logs.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        logs.forEach { l ->
-                            Text("· $l", fontSize = 10.5.sp, color = Ink2, lineHeight = 15.sp)
-                        }
-                    } else {
-                        Spacer(Modifier.height(6.dp))
-                        Text("等另一台手机扫码…", fontSize = 10.5.sp, color = Sub)
-                    }
-                    if (sentTo.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Hint(
-                            "已经发到 $sentTo 了。对方那边导入完会提示「同步完成」，这边可以停掉同步。",
-                            Ok,
-                            OkSoft
-                        )
-                    }
+                } else if (sentTo.isBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("等另一台手机扫码…", fontSize = 10.5.sp, color = Sub)
                 }
             }
 
