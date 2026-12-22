@@ -268,51 +268,60 @@ fun CustomerDetailScreen(
                 }
             }
 
-            CardBox {
-                SectionTitle(
-                    "客户欠瓶（待收）",
-                    if (c.bottles != 0) "共 ${c.bottles} 只" else "没有欠瓶"
-                )
-                if (c.bottles == 0) {
-                    Text("客户手上没有我们的空瓶。", fontSize = 11.5.sp, color = Sub)
-                } else {
-                    types.forEach { t ->
-                        val n = bottles[t.id] ?: 0
-                        if (n != 0) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(t.name, fontSize = 13.sp)
-                                Text("$n 只", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Violet)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 欠多少 + 动作合成一块。开单是这页最常干的事，独占一行；
-            // 收款和收回空瓶都是"客户手上这摊事"，配成一对放下面
+            // 欠多少钱、手上欠几只瓶，其实是同一件事的两面，
+            // 拆成两张卡各占半屏，中间还夹一条空档，看着像两个不相干的模块
             CardBox(pad = 12.dp) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (c.debt > 0.001) "还欠 ¥${money2(c.debt)}" else "没有欠款",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (c.debt > 0.001) Warn else Ok,
-                        style = TNUM
-                    )
+                    if (c.debt > 0.001) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                "还欠",
+                                fontSize = 11.5.sp,
+                                color = Sub,
+                                modifier = Modifier.padding(end = 5.dp, bottom = 3.dp)
+                            )
+                            Text(
+                                "¥${money2(c.debt)}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Warn,
+                                style = TNUM
+                            )
+                        }
+                    } else {
+                        Text("没有欠款", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
+                    }
                     if (c.debt > 0.001) {
                         Text("点「收款」记一笔", fontSize = 11.sp, color = Sub)
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(9.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("客户欠瓶（待收）", fontSize = 11.5.sp, color = Sub)
+                    if (c.bottles == 0) {
+                        Text("没有欠瓶", fontSize = 12.sp, color = Sub)
+                    } else {
+                        Text(
+                            types.mapNotNull { t ->
+                                (bottles[t.id] ?: 0).takeIf { it != 0 }?.let { "${t.name} $it 只" }
+                            }.joinToString(" · "),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Violet
+                        )
+                    }
+                }
+                Spacer(Modifier.height(11.dp))
+                Divider()
+                Spacer(Modifier.height(11.dp))
                 androidx.compose.material3.Button(
                     onClick = { onNav(Route.Bill(customerId)) },
                     shape = RoundedCornerShape(12.dp),
