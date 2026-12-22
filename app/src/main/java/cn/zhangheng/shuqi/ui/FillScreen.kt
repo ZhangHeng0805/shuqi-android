@@ -40,7 +40,7 @@ import cn.zhangheng.shuqi.data.Repo
 // ---------------- 记一笔充气 ----------------
 
 @Composable
-fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
+fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit, onSeeAll: () -> Unit = {}) {
     var rev by remember { mutableStateOf(0) }
     val types = remember(DataRev.v) { Repo.types() }
     val stock = remember(rev, DataRev.v) { Repo.stock().associateBy { it.type.id } }
@@ -50,6 +50,8 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
     var station by remember { mutableStateOf("") }
     var paid by remember { mutableStateOf("") }
     val history = remember(rev, DataRev.v) { Repo.fills(20) }
+    // 这一页只管记账，历史放最近几条够看就行；要翻旧账、按日期和付清情况筛，去报表的「充气」标签
+    val recent = history.take(5)
     var delFill by remember { mutableStateOf<Long?>(null) }
 
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.fillPrice
@@ -152,10 +154,15 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
                 }
             }
 
-            // 以往的充气都记在这里，记错了左滑能删
-            if (history.isNotEmpty()) {
-                SectionTitle("充气记录", "共 ${history.size} 条")
-                history.forEach { f ->
+            // 只留最近几条，记错了左滑能删；看全部跳报表的「充气」标签
+            if (recent.isNotEmpty()) {
+                val more = history.size > recent.size
+                SectionTitle(
+                    "最近充气",
+                    if (more) "看全部 ›" else null,
+                    onRight = if (more) onSeeAll else null
+                )
+                recent.forEach { f ->
                     SwipeDelete(onDelete = { delFill = f.id }) {
                         CardBox {
                             Row(verticalAlignment = Alignment.CenterVertically) {

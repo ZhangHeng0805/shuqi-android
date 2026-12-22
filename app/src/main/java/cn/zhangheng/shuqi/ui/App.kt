@@ -370,7 +370,12 @@ fun App() {
                             refresh()
                             toast(ctx, "充气已记下")
                         },
-                        onBack = { back() }
+                        onBack = { back() },
+                        // 全部充气记录在报表里看，直接落在「充气」标签
+                        onSeeAll = {
+                            reportUi.tab.value = "充气"
+                            go(Route.Report())
+                        }
                     )
 
                     is Route.Stock -> StockScreen(onNav = go, onBack = { back() })
