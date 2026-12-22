@@ -60,6 +60,8 @@ class ReportUi {
     val rankDays = mutableStateOf(30)
     /** 库存标签里的小标签：每日结存 / 库存变更 */
     val stockTab = mutableStateOf("每日结存")
+    /** 充气标签里的小标签：全部 / 未付清 / 已付清 */
+    val fillFilter = mutableStateOf("全部")
 
     /** 每个标签各自记着自己的滚动位置，切走再回来不会跳回顶部 */
     private val scrolls = mutableMapOf<String, ScrollState>()
@@ -76,7 +78,8 @@ val ReportUiSaver: Saver<ReportUi, Any> = Saver(
             it.dayFrom.value ?: -1L,
             it.dayTo.value ?: -1L,
             it.rankDays.value,
-            it.stockTab.value
+            it.stockTab.value,
+            it.fillFilter.value
         )
     },
     restore = { v ->
@@ -90,6 +93,7 @@ val ReportUiSaver: Saver<ReportUi, Any> = Saver(
             dayTo.value = (a[4] as Long).takeIf { d -> d > 0 }
             rankDays.value = a[5] as Int
             stockTab.value = a[6] as String
+            fillFilter.value = a.getOrNull(7) as? String ?: "全部"
         }
     }
 )
@@ -143,6 +147,7 @@ fun ReportScreen(
     var tab by ui.tab
     var rankDays by ui.rankDays
     var stockTab by ui.stockTab
+    var fillFilter by ui.fillFilter
     var dayDetail by remember { mutableStateOf<TrendPoint?>(null) }
     var stockDetail by remember { mutableStateOf(false) }
 
@@ -379,21 +384,48 @@ fun ReportScreen(
             }
 
             if (tab == "充气") {
-            // 充气记录：按上面的日期筛，跟概览里的合计能对上
-            SectionTitle("充气记录 · $dateFilter", "共 ${fillList.size} 条")
-            if (fillList.isNotEmpty()) {
+            // 充气记录：先按上面的日期筛，再分「全部 / 未付清 / 已付清」
+            val fillShown = when (fillFilter) {
+                "未付清" -> fillList.filter { it.credit > 0.001 }
+                "已付清" -> fillList.filter { it.credit <= 0.001 }
+                else -> fillList
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                FilterChip("全部", fillList.size, fillFilter == "全部") { fillFilter = "全部" }
+                FilterChip(
+                    "未付清",
+                    fillList.count { it.credit > 0.001 },
+                    fillFilter == "未付清"
+                ) { fillFilter = "未付清" }
+                FilterChip(
+                    "已付清",
+                    fillList.count { it.credit <= 0.001 },
+                    fillFilter == "已付清"
+                ) { fillFilter = "已付清" }
+            }
+            SectionTitle("充气记录 · $dateFilter", "共 ${fillShown.size} 条")
+            if (fillShown.isNotEmpty()) {
                 Text(
-                    "合计 ¥${money2(fillList.sumOf { it.amount })}　" +
-                        "已付 ¥${money2(fillList.sumOf { it.paid })}　" +
-                        "欠气站 ¥${money2(fillList.sumOf { it.credit })}",
+                    "合计 ¥${money2(fillShown.sumOf { it.amount })}　" +
+                        "已付 ¥${money2(fillShown.sumOf { it.paid })}　" +
+                        "欠气站 ¥${money2(fillShown.sumOf { it.credit })}",
                     fontSize = 11.sp,
                     color = Sub
                 )
             }
-            if (fillList.isEmpty()) {
-                Hint("这段时间没有充气记录。", Ink2, Color(0xFFF1F3F7))
+            if (fillShown.isEmpty()) {
+                Hint(
+                    if (fillFilter == "全部") "这段时间没有充气记录。" else "这段时间没有${fillFilter}的记录。",
+                    Ink2,
+                    Color(0xFFF1F3F7)
+                )
             }
-            fillList.forEach { f ->
+            fillShown.forEach { f ->
                 CardBox(onClick = { onNav(Route.Fill) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
