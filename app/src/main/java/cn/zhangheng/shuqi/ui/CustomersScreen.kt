@@ -133,6 +133,14 @@ fun CustomersScreen(
                 m
             }
 
+            // 工作台「今日要提醒」点进来：列表默认会恢复到上次那一屏，
+            // 这里主动拉回未结算段；消费掉标记，之后从详情返回仍然停在原处
+            LaunchedEffect(ui.seekOpen.value, jump, list.size) {
+                if (!ui.seekOpen.value) return@LaunchedEffect
+                if (list.isNotEmpty()) listState.scrollToItem(jump[OPEN_KEY] ?: 0, 0)
+                ui.seekOpen.value = false
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier

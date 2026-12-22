@@ -327,7 +327,17 @@ fun App() {
             ) { target ->
                 key(target) {
                     when (val r = target) {
-                        is Route.Home -> HomeScreen(go, homeUi)
+                        is Route.Home -> HomeScreen(
+                            onNav = go,
+                            ui = homeUi,
+                            onUnsettled = {
+                                // 从工作台看的是「全部未结算」，先把上次的搜索词清掉，
+                                // 再让客户页把列表拉回未结算那一段
+                                customersUi.q.value = ""
+                                customersUi.seekOpen.value = true
+                                tab(Route.Customers)
+                            }
+                        )
 
                     is Route.Customers -> CustomersScreen(
                         pickMode = false,

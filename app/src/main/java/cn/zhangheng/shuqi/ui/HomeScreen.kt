@@ -42,7 +42,12 @@ import kotlinx.coroutines.launch
 
 
 @Composable
-fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
+fun HomeScreen(
+    onNav: (Route) -> Unit,
+    ui: HomeUi = remember { HomeUi() },
+    /** 点「今日要提醒」：切到客户页并直接落在未结算那一段 */
+    onUnsettled: () -> Unit = { onNav(Route.Customers) }
+) {
     val rep = remember(DataRev.v) { Repo.report() }
     val stock = remember(DataRev.v) { Repo.stock() }
     val recent = remember(DataRev.v) { Repo.bills(null, 3) }
@@ -190,7 +195,7 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
 
             // 欠款 / 欠瓶 提醒：放最上面，开门先看见
             if (rep.debtTotal > 0 || rep.atCustomer > 0) {
-                CardBox(onClick = { onNav(Route.Customers) }) {
+                CardBox(onClick = onUnsettled) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier

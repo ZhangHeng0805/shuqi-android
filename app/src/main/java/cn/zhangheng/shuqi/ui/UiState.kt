@@ -17,7 +17,13 @@ class HomeUi(val scroll: ScrollState = ScrollState(0))
 
 class CustomersUi(
     val q: MutableState<String> = mutableStateOf(""),
-    val listState: LazyListState = LazyListState(0, 0)
+    val listState: LazyListState = LazyListState(0, 0),
+    /**
+     * 下一次进客户列表时要不要直接跳到「未结算」那一段。
+     * 工作台「今日要提醒」点进来用：平时列表会恢复上次的滚动位置，
+     * 从工作台点进来却停在 S 段就白点了。用完即清，不影响正常返回。
+     */
+    val seekOpen: MutableState<Boolean> = mutableStateOf(false)
 )
 
 /** 进程被系统回收后重建时，工作台还停在原来那一屏 */
