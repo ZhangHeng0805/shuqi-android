@@ -177,6 +177,10 @@ object Backup {
                 }
             }
             root.put("types", arr)
+            // 瓶种跟着开单/充气一起带走，就得在 scope 里也写上：
+            // 接收端是照 scope 列出「哪几类可以合并/覆盖」的，漏写这一项，
+            // 覆盖同步时瓶种价格就不会跟着改，两边卖价对不上。
+            if (!scope.contains(TYPES)) root.put("scope", JSONArray((scope + TYPES).toList()))
         }
 
         if (scope.contains(CUSTOMERS)) {

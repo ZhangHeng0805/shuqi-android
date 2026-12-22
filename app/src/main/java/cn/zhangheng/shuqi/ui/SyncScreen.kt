@@ -244,10 +244,10 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         scope.launch {
             val res = runCatching {
                 withContext(Dispatchers.IO) {
-                    val scopes = runCatching {
-                        val arr: JSONArray = JSONObject(json).optJSONArray("scope") ?: JSONArray()
-                        (0 until arr.length()).map { arr.getString(it) }.toSet()
-                    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
+                    // 分类以备份里真有的为准（老文件的 scope 可能漏写瓶种），
+                    // 不然下面 replaceTypes.intersect 会把瓶种剔掉，价格就覆盖不过来
+                    val scopes = runCatching { typesIn(json).toSet() }
+                        .getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
                     // 覆盖会先清空，动手前自动留一份现场
                     val snap = if (replaceTypes.isNotEmpty()) Backup.snapshot("同步覆盖前") else ""
                     snap to Backup.importJson(json, scopes, replaceTypes.intersect(scopes)) { ph, d, t ->
@@ -684,11 +684,6 @@ private fun SyncChip(label: String, on: Boolean, color: Color, bg: Color, onClic
 /** 这份数据里到底有哪几类（按 Backup.ALL 的顺序）。 */
 private fun typesIn(json: String): List<String> {
     val o = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
-    val scope = o.optJSONArray("scope")
-    if (scope != null && scope.length() > 0) {
-        val set = (0 until scope.length()).map { scope.getString(it) }.toSet()
-        return Backup.ALL.filter { set.contains(it) }
-    }
     fun has(k: String): Boolean = when (k) {
         Backup.TYPES -> o.has("types")
         Backup.CUSTOMERS -> o.has("customers")
@@ -698,7 +693,14 @@ private fun typesIn(json: String): List<String> {
         Backup.STOCK -> o.has("openings")
         else -> false
     }
-    return Backup.ALL.filter { has(it) }
+    // 老备份的 scope 可能漏写瓶种（导出时瓶种是随开单/充气带上的），
+    // 所以「备份里真有这一类」也算，不然覆盖时选不到瓶种，价格就改不过来。
+    val set = mutableSetOf<String>()
+    o.optJSONArray("scope")?.let { scope ->
+        for (i in 0 until scope.length()) set += scope.getString(i)
+    }
+    Backup.ALL.filter { has(it) }.forEach { set += it }
+    return Backup.ALL.filter { set.contains(it) }
 }
 
 private fun summarize(json: String): String {
