@@ -347,7 +347,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                 recs.clear()
                 recs.add(rec)
                 saveRecs(prefs, recs)
-                msg = (if (plainOut) "已导出（未加密），文件位置：" else "已加密导出，记得记住口令。文件位置：") + rec.path
+                msg = (if (plainOut) "已导出（未加密，明文可读，别乱发），文件位置：" else "已加密导出，记得记住口令。文件位置：") + rec.path
                 share(rec)
             }.onFailure { e ->
                 msg = "导出失败：${e.message ?: e.javaClass.simpleName}"
@@ -811,6 +811,13 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                         Hint("口令太短，至少要 4 位。", Danger, DangerSoft)
                     } else if (p1.isNotBlank() && p1 != p2) {
                         Hint("两次输的不一样。", Danger, DangerSoft)
+                    } else if (p1.isBlank()) {
+                        Hint(
+                            "不加密＝明文文件：客户的名字、电话、地址、欠款全部直接可读，" +
+                                "发微信、传网盘、手机被拿去翻都看得见。只在自己手机自己用时再这么导。",
+                            Danger,
+                            DangerSoft
+                        )
                     } else {
                         Hint(
                             "加密后文件是密文，发微信、放网盘都读不出内容；" +
