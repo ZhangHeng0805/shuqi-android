@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.shuqi.data.BottleType
 import cn.zhangheng.shuqi.data.Repo
+import cn.zhangheng.shuqi.data.StockAdj
 
 // ---------------- 库存结存 ----------------
 
@@ -168,47 +169,17 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
             if (adjs.isNotEmpty()) {
                 SectionTitle("库存变动")
                 adjs.forEach { a ->
-                    SwipeDelete(
-                        onDelete = {
-                            Repo.deleteStockAdj(a.id)
-                            rev++
-                        }) {
-                        CardBox {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    val down = a.kind == "报废" || a.kind == "押瓶" || a.kind == "卖瓶"
-                                    fun sign(v: Int) = if (v > 0) "+" else "−"
-                                    val cnt = buildString {
-                                        if (a.fullDelta != 0) append("满 ${sign(a.fullDelta)}${kotlin.math.abs(a.fullDelta)}")
-                                        if (a.emptyDelta != 0) {
-                                            if (isNotEmpty()) append("　")
-                                            append("空 ${sign(a.emptyDelta)}${kotlin.math.abs(a.emptyDelta)}")
-                                        }
-                                    }
-                                    Text(
-                                        "${a.typeName}　${a.kind}　$cnt",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = when {
-                                            a.kind == "报废" -> Danger
-                                            a.kind == "押瓶" || a.kind == "卖瓶" -> Violet
-                                            else -> Ok
-                                        }
-                                    )
-                                    val tail = buildString {
-                                        // 买瓶、退瓶是花出去，押瓶、卖瓶是收进来
-                                        if (a.amount > 0) {
-                                            append(if (down) "　收 ¥${money(a.amount)}" else "　花 ¥${money(a.amount)}")
-                                        }
-                                        if (a.note.isNotBlank()) append("　${a.note}")
-                                    }
-                                    Text(
-                                        dateTime(a.ts) + tail,
-                                        fontSize = 10.5.sp,
-                                        color = Sub
-                                    )
-                                }
-                            }
+                    // 从账单上来的（押瓶 / 卖瓶）不给左滑删：撤它得回那张单上改，
+                    // 单删一条展示记录库存会来回跳。
+                    if (a.billId > 0L) {
+                        AdjCard(a)
+                    } else {
+                        SwipeDelete(
+                            onDelete = {
+                                Repo.deleteStockAdj(a.id)
+                                rev++
+                            }) {
+                            AdjCard(a)
                         }
                     }
                 }
@@ -216,6 +187,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
 
             Hint("满瓶＝库里有气的；空瓶＝在店里等着去气站充的；欠瓶＝客户家里还没收回的空瓶。三项加起来就是你的总瓶数。")
             Hint("「瓶进出」记买瓶、退瓶、押瓶、卖瓶，库存和钱一起动；「报废」是锈穿、检测不合格或丢了，只动库存。记错了在下面那条上左滑删掉。")
+            Hint("开单时顺手押出去、卖断的瓶也列在上面，后面跟着客户名；这种要从原单上改，左滑删不了。")
             Spacer(Modifier.height(72.dp))
         }
         BackToTopButton(
@@ -509,5 +481,50 @@ private fun MoveButton(
         contentAlignment = Alignment.Center
     ) {
         Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg)
+    }
+}
+
+/** 「库存变动」里的一行：手记的调整和开单押/卖瓶共用这一张卡片 */
+@Composable
+private fun AdjCard(a: StockAdj) {
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                val down = a.kind == "报废" || a.kind == "押瓶" || a.kind == "卖瓶"
+                fun sign(v: Int) = if (v > 0) "+" else "−"
+                val cnt = buildString {
+                    if (a.fullDelta != 0) append("满 ${sign(a.fullDelta)}${kotlin.math.abs(a.fullDelta)}")
+                    if (a.emptyDelta != 0) {
+                        if (isNotEmpty()) append("　")
+                        append("空 ${sign(a.emptyDelta)}${kotlin.math.abs(a.emptyDelta)}")
+                    }
+                }
+                Text(
+                    "${a.typeName}　${a.kind}　$cnt",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = when {
+                        a.kind == "报废" -> Danger
+                        a.kind == "押瓶" || a.kind == "卖瓶" -> Violet
+                        else -> Ok
+                    }
+                )
+                val tail = buildString {
+                    // 买瓶、退瓶是花出去，押瓶、卖瓶是收进来
+                    if (a.amount > 0) {
+                        append(if (down) "　收 ¥${money(a.amount)}" else "　花 ¥${money(a.amount)}")
+                    }
+                    if (a.note.isNotBlank()) {
+                        // 账单上来的那条 note 存的是客户名，标一下免得看着像随手写的备注
+                        append(if (a.billId > 0L) "　客户 ${a.note}" else "　${a.note}")
+                    }
+                }
+                Text(
+                    dateTime(a.ts) + tail,
+                    fontSize = 10.5.sp,
+                    color = Sub
+                )
+            }
+        }
     }
 }

@@ -161,7 +161,13 @@ data class StockAdj(
     val kind: String,
     val note: String,
     /** 这一笔的钱（正数）；买瓶、退瓶是花出去，押瓶、卖瓶是收进来。老记录是 0 */
-    val amount: Double = 0.0
+    val amount: Double = 0.0,
+    /**
+     * 这条是从哪张单上来的（开单时押瓶 / 卖瓶）。这种记录不进 stock_adj 表，
+     * 数量已经由 bill_bottle 算进库存，这里只是拼进列表给人看，所以不能单独删；
+     * 手记的买瓶 / 退瓶 / 报废是 0。
+     */
+    val billId: Long = 0
 )
 
 /**

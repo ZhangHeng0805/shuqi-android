@@ -572,33 +572,46 @@ fun ReportScreen(
                 }
             }
             } else {
-            // 库存变更（新增 / 报废），同样按日期筛
+            // 库存变更：手记的新增 / 报废，加上开单时押出、卖断的瓶
             SectionTitle("库存变更 · $dateFilter", "共 ${adjList.size} 条")
             if (adjList.isNotEmpty()) {
+                val fromBill = adjList.count { it.billId > 0L }
                 Text(
-                    "新增 ${adjList.count { it.kind != "报废" }} 次　" +
-                        "报废 ${adjList.count { it.kind == "报废" }} 次",
+                    "新增 ${adjList.count { it.kind != "报废" && it.billId <= 0L }} 次　" +
+                        "报废 ${adjList.count { it.kind == "报废" }} 次" +
+                        if (fromBill > 0) "　开单押/卖 $fromBill 次" else "",
                     fontSize = 11.sp,
                     color = Sub
                 )
             }
             if (adjList.isEmpty()) {
-                Hint("这段时间没有新增或报废。", Ink2, Color(0xFFF1F3F7))
+                Hint("这段时间没有库存变更。", Ink2, Color(0xFFF1F3F7))
             }
             adjList.forEach { a ->
                 CardBox(onClick = { onNav(Route.Stock) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            val sign = if (a.kind == "报废") "−" else "+"
+                            // 报废、押瓶、卖瓶都是从库里拿出去，另外几类（买瓶、退瓶）是加进来
+                            val out = a.kind == "报废" || a.kind == "押瓶" || a.kind == "卖瓶"
+                            val sign = if (out) "−" else "+"
                             Text(
                                 "${a.typeName}　${a.kind}　满 ${sign}${kotlin.math.abs(a.fullDelta)}　" +
                                     "空 ${sign}${kotlin.math.abs(a.emptyDelta)}",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (a.kind == "报废") Danger else Ok
+                                color = when {
+                                    a.kind == "报废" -> Danger
+                                    a.kind == "押瓶" || a.kind == "卖瓶" -> Violet
+                                    else -> Ok
+                                }
                             )
                             Text(
-                                dayTime(a.ts) + if (a.note.isNotBlank()) "　${a.note}" else "",
+                                dayTime(a.ts) + when {
+                                    a.note.isBlank() -> ""
+                                    // 账单上来的 note 是客户名，标一下
+                                    a.billId > 0L -> "　客户 ${a.note}"
+                                    else -> "　${a.note}"
+                                },
                                 fontSize = 10.5.sp,
                                 color = Sub
                             )

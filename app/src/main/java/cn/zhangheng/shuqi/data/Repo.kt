@@ -387,17 +387,27 @@ object Repo {
 
     fun stockAdjusts(limit: Int = 20): List<StockAdj> {
         val out = mutableListOf<StockAdj>()
+        // 手记的调整（买瓶 / 退瓶 / 报废）在 stock_adj 里；
+        // 开单时押出去、卖断的瓶不落那张表（库存已经由 bill_bottle 扣过了），
+        // 但「库存变动」里也得看得见，否则老板会觉得这几只凭空少了。
+        // 这里并成一份：账单来的那条带上客户名当备注，id 取负，免得和 stock_adj 的 id 撞。
         r().rawQuery(
-            """SELECT a.id,a.ts,t.name,a.full_delta,a.empty_delta,a.kind,a.note,a.amount
+            """SELECT a.id,a.ts,t.name,a.full_delta,a.empty_delta,a.kind,a.note,a.amount,0 AS bill_id
                FROM stock_adj a JOIN bottle_type t ON t.id=a.type_id
-               ORDER BY a.ts DESC, a.id DESC LIMIT $limit""",
+               UNION ALL
+               SELECT -bb.id,b.ts,t.name,-bb.qty,0,bb.kind,COALESCE(c.name,''),0.0,bb.bill_id
+               FROM bill_bottle bb
+                 JOIN bill b ON b.id=bb.bill_id
+                 JOIN bottle_type t ON t.id=bb.type_id
+                 LEFT JOIN customer c ON c.id=b.customer_id
+               ORDER BY 2 DESC, 1 DESC LIMIT $limit""",
             null
         ).use { c ->
             while (c.moveToNext()) {
                 out += StockAdj(
                     c.lng("id"), c.lng("ts"), c.str("name"),
                     c.int("full_delta"), c.int("empty_delta"), c.str("kind"), c.str("note"),
-                    c.dbl("amount")
+                    c.dbl("amount"), c.lng("bill_id")
                 )
             }
         }
@@ -456,6 +466,9 @@ object Repo {
     }
 
     fun deleteStockAdj(id: Long) {
+        // 负 id 是开单押瓶 / 卖瓶拼出来的展示行，本身不在 stock_adj 里；
+        // 要撤得回那张单上改，不能从这儿删。
+        if (id <= 0L) return
         val db = w()
         db.beginTransaction()
         try {
