@@ -143,12 +143,16 @@ fun todayLabel(): String = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).forma
 /** 列表右上角那种短日期：今天/昨天直接说，往前报月日，跨年才带年份 */
 fun dayShort(ts: Long): String {
     if (ts <= 0L) return ""
-    val zero = java.util.Calendar.getInstance()
-    zero.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    zero.set(java.util.Calendar.MINUTE, 0)
-    zero.set(java.util.Calendar.SECOND, 0)
-    zero.set(java.util.Calendar.MILLISECOND, 0)
-    val days = ((zero.timeInMillis - ts) / 86400000L).toInt()
+    fun dayStart(v: Long) = java.util.Calendar.getInstance().apply {
+        timeInMillis = v
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    // 两边都归到各自那天的 0 点再相减。只拿「今天 0 点」减订单时刻的话，
+    // 昨天下午的单离今天 0 点还不到 24 小时，一除就成了 0 天，会被误判成今天
+    val days = Math.round((dayStart(System.currentTimeMillis()) - dayStart(ts)) / 86400000.0).toInt()
     return when {
         days <= 0 -> "今天"
         days == 1 -> "昨天"
