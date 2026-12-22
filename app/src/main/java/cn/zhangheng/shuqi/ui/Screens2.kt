@@ -43,8 +43,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.shuqi.data.BillLine
+import cn.zhangheng.shuqi.data.BillRow
 import cn.zhangheng.shuqi.data.BottleType
+import cn.zhangheng.shuqi.data.CustRank
+import cn.zhangheng.shuqi.data.DayReport
+import cn.zhangheng.shuqi.data.FillRow
 import cn.zhangheng.shuqi.data.Repo
+import cn.zhangheng.shuqi.data.StockAdj
+import cn.zhangheng.shuqi.data.StockLine
 import cn.zhangheng.shuqi.data.TrendPoint
 import kotlinx.coroutines.launch
 
@@ -923,6 +929,27 @@ class ReportUi {
     fun scrollOf(tab: String): ScrollState = scrolls.getOrPut(tab) { ScrollState(0) }
 }
 
+/** 报表页一次要的 7 份数据，装一个包里整批在 IO 线程取，主线程只管画 */
+private data class ReportBase(
+    val trend: List<TrendPoint>,
+    val bills: List<BillRow>,
+    val rep: DayReport,
+    val fills: List<FillRow>,
+    val adjusts: List<StockAdj>,
+    val stock: List<StockLine>,
+    val rank: List<CustRank>
+)
+
+private fun loadReportBase(from: Long, to: Long, rankDays: Int) = ReportBase(
+    trend = Repo.trend(7),
+    bills = Repo.bills(null, 300),
+    rep = Repo.report(from, to),
+    fills = Repo.fills(300),
+    adjusts = Repo.stockAdjusts(300),
+    stock = Repo.stock(),
+    rank = Repo.rank(rankDays)
+)
+
 @Composable
 fun ReportScreen(
     onNav: (Route) -> Unit,
@@ -930,8 +957,6 @@ fun ReportScreen(
     ui: ReportUi = remember { ReportUi() }
 ) {
     var rev by remember { mutableStateOf(0) }
-    val trend = remember(rev, DataRev.v) { Repo.trend(7) }
-    val bills = remember(rev, DataRev.v) { Repo.bills(null, 300) }
     var billFilter by ui.billFilter
     var dateFilter by ui.dateFilter
     var dayFrom by ui.dayFrom
@@ -952,13 +977,6 @@ fun ReportScreen(
             set(java.util.Calendar.MILLISECOND, 0)
         }.timeInMillis
     }
-    val cToday = bills.count { it.ts >= todayStart }
-    val fillsAll = remember(rev, DataRev.v) { Repo.fills(300) }
-    val todayFillList = fillsAll.filter { it.ts >= todayStart }
-    val adjAll = remember(rev, DataRev.v) { Repo.stockAdjusts(300) }
-    val todayAdj = adjAll.filter { it.ts >= todayStart }
-    val stockNow = remember(rev, DataRev.v) { Repo.stock() }
-    val rankList = remember(rev, DataRev.v, rankDays) { Repo.rank(rankDays) }
 
     // 先按日期筛一遍，再在结果里分「全部 / 未结清 / 已结清」
     val dateStart = when (dateFilter) {
@@ -981,9 +999,30 @@ fun ReportScreen(
         "自定义" -> if (dayTo != null) dayTo!! + 86400000L else Long.MAX_VALUE
         else -> Long.MAX_VALUE
     }
+
+    // 报表这一页有 7 条查询，以前全在组合期同步跑；现在整包扔到 IO 线程，
+    // 日期区间或排行天数变了才重查
+    val base = query(rev, DataRev.v, dateStart, dateEnd, rankDays) {
+        loadReportBase(dateStart, dateEnd, rankDays)
+    }
+    if (base == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("载入中…", fontSize = 12.sp, color = Sub)
+        }
+        return
+    }
+    val trend = base.trend
+    val bills = base.bills
+    val rep = base.rep
+    val cToday = bills.count { it.ts >= todayStart }
+    val fillsAll = base.fills
+    val todayFillList = fillsAll.filter { it.ts >= todayStart }
+    val adjAll = base.adjusts
+    val todayAdj = adjAll.filter { it.ts >= todayStart }
+    val stockNow = base.stock
+    val rankList = base.rank
+
     val dateList = bills.filter { it.ts >= dateStart && it.ts < dateEnd }
-    // 充气 / 库存变更 / 概览的卖气充气合计，都吃同一套日期筛选
-    val rep = remember(rev, DataRev.v, dateStart, dateEnd) { Repo.report(dateStart, dateEnd) }
     val fillList = fillsAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val adjList = adjAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val shown = when (billFilter) {

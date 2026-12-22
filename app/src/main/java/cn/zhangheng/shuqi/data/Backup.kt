@@ -420,7 +420,7 @@ object Backup {
         return root.toString(1)
     }
 
-    /** 自动快照：覆盖导入前先留一份现场的整库备份，存在应用私有目录，只留最近 5 份 */
+    /** 自动快照：覆盖导入前 / 每天首次打开时留一份整库备份，存在应用私有目录，只留最近 5 份 */
     fun snapshot(tag: String = "auto"): String {
         return try {
             val dir = java.io.File(Repo.appContext().filesDir, "auto-backup").apply { mkdirs() }
@@ -428,7 +428,9 @@ object Backup {
                 .format(java.util.Date())
             val f = java.io.File(dir, "快照-$tag-$stamp.json")
             f.writeText(exportJson(ALL.toSet()))
-            dir.listFiles()?.sortedByDescending { it.name }?.drop(5)?.forEach { it.delete() }
+            // 按文件时间排，不能按文件名：文件名里 tag 在时间前面，
+            // 「每日」和「覆盖前」混在一起时字典序会把新的误删
+            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
             f.absolutePath
         } catch (e: Exception) {
             ""
@@ -437,7 +439,7 @@ object Backup {
 
     fun latestSnapshots(limit: Int = 5): List<java.io.File> {
         val dir = java.io.File(Repo.appContext().filesDir, "auto-backup")
-        return dir.listFiles()?.sortedByDescending { it.name }?.take(limit) ?: emptyList()
+        return dir.listFiles()?.sortedByDescending { it.lastModified() }?.take(limit) ?: emptyList()
     }
 
     // ---------------- 导入 ----------------

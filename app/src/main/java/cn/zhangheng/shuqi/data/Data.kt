@@ -265,6 +265,45 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
         setWriteAheadLoggingEnabled(true)
     }
 
+    /**
+     * 库打不开（断电写坏、存储坏块）时不再直接崩：
+     * 把坏库改名留证，重建一个空库让 App 先能跑，之后可以从 auto-backup 的快照恢复。
+     * 修过之后 [repairedAt] 会大于 0，首页据此弹提示。
+     */
+    override fun getWritableDatabase(): SQLiteDatabase = safeOpen { super.getWritableDatabase() }
+
+    private fun safeOpen(open: () -> SQLiteDatabase): SQLiteDatabase = try {
+        open()
+    } catch (e: android.database.SQLException) {
+        if (repairedAt > 0L) throw e      // 刚修完还打不开，别再兜第二次
+        repairBrokenDatabase() ?: throw e
+    }
+
+    private fun repairBrokenDatabase(): SQLiteDatabase? {
+        return try {
+            try {
+                close()
+            } catch (e: Exception) {
+            }
+            val ctx = Repo.appContext()
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.CHINA)
+                .format(java.util.Date())
+            listOf("gas.db", "gas.db-wal", "gas.db-shm").forEach { name ->
+                val f = ctx.getDatabasePath(name)
+                if (f.exists()) f.renameTo(java.io.File(f.parentFile, "$name.broken-$stamp"))
+            }
+            repairedAt = System.currentTimeMillis()
+            try {
+                ctx.getSharedPreferences("backup", Context.MODE_PRIVATE).edit()
+                    .putLong("dbRepairedAt", repairedAt).apply()
+            } catch (e: Exception) {
+            }
+            super.getWritableDatabase()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         try {
@@ -470,5 +509,11 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
                 amount REAL NOT NULL DEFAULT 0,
                 note TEXT NOT NULL DEFAULT '')"""
         )
+    }
+
+    companion object {
+        /** 本进程里修复坏库的时间；0 表示没修过。首页据此提示用户去备份页恢复快照 */
+        var repairedAt: Long = 0L
+            private set
     }
 }

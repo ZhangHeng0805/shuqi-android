@@ -56,8 +56,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.zhangheng.shuqi.BuildConfig
 import cn.zhangheng.shuqi.data.AddrInput
+import cn.zhangheng.shuqi.data.BillRow
+import cn.zhangheng.shuqi.data.BottleType
+import cn.zhangheng.shuqi.data.CustStats
 import cn.zhangheng.shuqi.data.CustomerBrief
+import cn.zhangheng.shuqi.data.CustomerDetail
+import cn.zhangheng.shuqi.data.RepayRow
 import cn.zhangheng.shuqi.data.Repo
+import cn.zhangheng.shuqi.data.ReturnRow
 import cn.zhangheng.shuqi.util.CallWatch
 import cn.zhangheng.shuqi.util.Contacts
 import cn.zhangheng.shuqi.util.Loc
@@ -1160,6 +1166,29 @@ class CustDetailUi {
 
 val custDetailUi = CustDetailUi()
 
+/** 客户详情要的 8 张表一次性查完，扔到 IO 线程跑；主线程只负责画 */
+private data class CustDetailData(
+    val c: CustomerDetail?,
+    val bills: List<BillRow>,
+    val pays: List<RepayRow>,
+    val rets: List<ReturnRow>,
+    val st: CustStats,
+    val types: List<BottleType>,
+    val bottles: Map<Long, Int>,
+    val qtyByType: Map<Long, Int>
+)
+
+private fun loadCustDetail(id: Long) = CustDetailData(
+    c = Repo.customer(id),
+    bills = Repo.bills(id, 200),
+    pays = Repo.repays(id, 200),
+    rets = Repo.emptyReturns(id, 200),
+    st = Repo.custStats(id),
+    types = Repo.types(),
+    bottles = Repo.customerBottles(id),
+    qtyByType = Repo.customerQtyByType(id)
+)
+
 @Composable
 fun CustomerDetailScreen(
     customerId: Long,
@@ -1169,8 +1198,11 @@ fun CustomerDetailScreen(
 ) {
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
-    val c = remember(rev, DataRev.v) { Repo.customer(customerId) }
-    val bills = remember(rev, DataRev.v) { Repo.bills(customerId, 200) }
+    // 点进详情时这 8 条 SQL 以前是在组合期同步跑的，首帧要等 80ms 左右；
+    // 现在整体挪到 IO 线程，主线程先把「载入中」画出来
+    val data = query(rev, DataRev.v, customerId) { loadCustDetail(customerId) }
+    val c = data?.c
+    val bills = data?.bills ?: emptyList()
     var repay by remember { mutableStateOf(false) }
     var delBill by remember { mutableStateOf<Long?>(null) }
     var delPay by remember { mutableStateOf<Long?>(null) }
@@ -1188,6 +1220,12 @@ fun CustomerDetailScreen(
     var detTo by custDetailUi.dayTo
     var pickWhich by remember { mutableStateOf(0) }
 
+    if (data == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("载入中…", fontSize = 12.sp, color = Sub)
+        }
+        return
+    }
     if (c == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("客户不存在") }
         return
@@ -1214,10 +1252,10 @@ fun CustomerDetailScreen(
             // 换标签回到顶部，别停在上一类记录的中间
             LaunchedEffect(detTab) { if (detailScroll.value > 400) detailScroll.animateScrollTo(0) }
             // 总消费 / 总用气：一眼看出这个客户分量
-            val st = remember(rev, DataRev.v) { Repo.custStats(customerId) }
-            val types = remember(DataRev.v) { Repo.types() }
-            val bottles = remember(rev, DataRev.v) { Repo.customerBottles(customerId) }
-            val qtyByType = remember(rev, DataRev.v) { Repo.customerQtyByType(customerId) }
+            val st = data.st
+            val types = data.types
+            val bottles = data.bottles
+            val qtyByType = data.qtyByType
             CardBox {
                 SectionTitle(
                     "用气情况",
@@ -1399,8 +1437,8 @@ fun CustomerDetailScreen(
             }
 
             // ---- 三类记录：开单 / 收款 / 退瓶，标签并列 + 日期检索 ----
-            val paysAll = remember(rev, DataRev.v) { Repo.repays(customerId, 200) }
-            val retsAll = remember(rev, DataRev.v) { Repo.emptyReturns(customerId, 200) }
+            val paysAll = data.pays
+            val retsAll = data.rets
             val todayStart = remember {
                 java.util.Calendar.getInstance().apply {
                     set(java.util.Calendar.HOUR_OF_DAY, 0)

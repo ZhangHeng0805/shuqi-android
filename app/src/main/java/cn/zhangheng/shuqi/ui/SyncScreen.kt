@@ -148,8 +148,9 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         pendingFrom = url.substringAfter("http://").substringBefore("/")
         val key = url.substringAfter("k=", "").substringBefore("&")
         scope.launch {
-            val text = withContext(Dispatchers.IO) {
-                try {
+            // 下载、判密文、解口令（PBKDF2 六万次迭代）全在 IO 线程做完再回主线程
+            val res = withContext(Dispatchers.IO) {
+                val text = try {
                     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
                         readTimeout = 10000
@@ -163,50 +164,72 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                 } catch (e: Exception) {
                     null
                 }
-            }
-            loading = false
-            if (text.isNullOrBlank()) {
-                msg = "没拉下来：先确认对面点过「开启同步」、两台手机在同一个 Wi-Fi 下" +
-                    "（发过一次就自动关了，要让对面重新点开启）"
-            } else if (cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text)) {
-                if (key.isBlank()) {
-                    msg = "这份数据是加密的，但二维码里没带密钥，重新扫一次"
-                } else {
-                    val plain = cn.zhangheng.shuqi.data.BackupCrypto.decrypt(text, key)
-                    if (plain == null) {
-                        msg = "解不开这份数据：密钥对不上或者传输中被改过，重新扫码试试"
-                    } else {
-                        pendingJson = plain
-                        pendingKey = key
-                        say("配对码 ${cn.zhangheng.shuqi.data.BackupCrypto.pairCode(key)}，和主机对一下")
+                when {
+                    text.isNullOrBlank() -> Triple(
+                        null, null,
+                        "没拉下来：先确认对面点过「开启同步」、两台手机在同一个 Wi-Fi 下" +
+                            "（发过一次就自动关了，要让对面重新点开启）"
+                    )
+                    cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text) && key.isBlank() ->
+                        Triple(null, null, "这份数据是加密的，但二维码里没带密钥，重新扫一次")
+                    cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text) -> {
+                        val plain = cn.zhangheng.shuqi.data.BackupCrypto.decrypt(text, key)
+                        if (plain == null) Triple(
+                            null, null, "解不开这份数据：密钥对不上或者传输中被改过，重新扫码试试"
+                        ) else Triple(plain, key, null)
                     }
+                    else -> Triple(text, "", null)
                 }
-            } else {
-                pendingJson = text
-                pendingKey = ""
+            }
+            val plain = res.first
+            val okKey = res.second
+            val err = res.third
+            loading = false
+            if (err != null) {
+                msg = err
+                return@launch
+            }
+            pendingJson = plain
+            pendingKey = okKey ?: ""
+            if (!okKey.isNullOrBlank()) {
+                say("配对码 ${cn.zhangheng.shuqi.data.BackupCrypto.pairCode(okKey)}，和主机对一下")
             }
         }
     }
 
     fun doImport(replaceTypes: Set<String>) {
         val json = pendingJson ?: return
-        val scopes = runCatching {
-            val arr: JSONArray = JSONObject(json).optJSONArray("scope") ?: JSONArray()
-            (0 until arr.length()).map { arr.getString(it) }.toSet()
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
-        // 覆盖会先清空，动手前自动留一份现场
-        val snap = if (replaceTypes.isNotEmpty()) Backup.snapshot("同步覆盖前") else ""
-        val r = Backup.importJson(json, scopes, replaceTypes.intersect(scopes))
-        msg = if (r.ok && snap.isNotBlank()) r.message + "（覆盖前已自动存快照）" else r.message
-        if (r.ok) {
-            onChanged()
-            doneMsg = r.message
-            say("同步完成")
-        } else {
-            say("同步没成功，看看下面的提示")
+        if (loading) return
+        loading = true
+        msg = if (replaceTypes.isNotEmpty()) "正在整份覆盖导入…" else "正在合并导入…"
+        scope.launch {
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    val scopes = runCatching {
+                        val arr: JSONArray = JSONObject(json).optJSONArray("scope") ?: JSONArray()
+                        (0 until arr.length()).map { arr.getString(it) }.toSet()
+                    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Backup.ALL.toSet()
+                    // 覆盖会先清空，动手前自动留一份现场
+                    val snap = if (replaceTypes.isNotEmpty()) Backup.snapshot("同步覆盖前") else ""
+                    snap to Backup.importJson(json, scopes, replaceTypes.intersect(scopes))
+                }
+            }
+            loading = false
+            pendingJson = null
+            pendingKey = ""
+            res.onSuccess { (snap, r) ->
+                msg = if (r.ok && snap.isNotBlank()) r.message + "（覆盖前已自动存快照）" else r.message
+                if (r.ok) {
+                    onChanged()
+                    doneMsg = r.message
+                    say("同步完成")
+                } else {
+                    say("同步没成功，看看下面的提示")
+                }
+            }.onFailure { e ->
+                msg = "导入失败：${e.message ?: e.javaClass.simpleName}"
+            }
         }
-        pendingJson = null
-        pendingKey = ""
     }
 
     if (scan) {

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import cn.zhangheng.shuqi.data.Backup
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -133,6 +135,11 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     var brief by remember { mutableStateOf(Backup.brief()) }
     var msg by remember { mutableStateOf<String?>(null) }
     var pendingJson by remember { mutableStateOf<String?>(null) }
+    // 导出 / 导入 / 解口令都是重活（整库序列化 + PBKDF2 六万次迭代 + 几百条 insert），
+    // 以前全压在点击那一帧的主线程上；现在统一扔 IO，界面上先显示进行中文案、按钮防连点
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val io = kotlinx.coroutines.Dispatchers.IO
     // 导出前设口令、导入密文时输口令
     var exportPass by remember { mutableStateOf<String?>(null) }
     var askPassFor by remember { mutableStateOf<String?>(null) }
@@ -164,83 +171,124 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
             msg = "先勾上要备份的数据"
             return
         }
-        try {
-            val plain = Backup.exportJson(picked.toSet())
-            val body = if (pass.isBlank()) plain else cn.zhangheng.shuqi.data.BackupCrypto.encrypt(plain, pass)
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date())
-            val name = if (pass.isBlank()) "送气助手备份-$stamp.json" else "送气助手备份-$stamp-加密.json"
+        if (busy) return
+        busy = true
+        msg = "正在导出…（数据多时要几秒，别退出）"
+        val scopeSet = picked.toSet()
+        scope.launch {
+            val res = runCatching {
+                kotlinx.coroutines.withContext(io) {
+                    val plain = Backup.exportJson(scopeSet)
+                    val body = if (pass.isBlank()) plain
+                    else cn.zhangheng.shuqi.data.BackupCrypto.encrypt(plain, pass)
+                    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date())
+                    val name = if (pass.isBlank()) "送气助手备份-$stamp.json"
+                    else "送气助手备份-$stamp-加密.json"
 
-            var uri = ""
-            var where = ""
-            val (u, p) = writeToDownloads(ctx, name, body)
-            uri = u
-            where = p
-            if (uri.isEmpty()) {
-                // 有些机型不给写公共下载目录，退回应用私有目录，靠分享发出去
-                val dir = File(ctx.filesDir, "backup").apply { mkdirs() }
-                val f = File(dir, name)
-                f.writeText(body)
-                uri = FileProvider.getUriForFile(
-                    ctx, "${ctx.packageName}.fileprovider", f
-                ).toString()
-                where = f.absolutePath
+                    var (uri, where) = writeToDownloads(ctx, name, body)
+                    if (uri.isEmpty()) {
+                        // 有些机型不给写公共下载目录，退回应用私有目录，靠分享发出去
+                        val dir = File(ctx.filesDir, "backup").apply { mkdirs() }
+                        val f = File(dir, name)
+                        f.writeText(body)
+                        uri = FileProvider.getUriForFile(
+                            ctx, "${ctx.packageName}.fileprovider", f
+                        ).toString()
+                        where = f.absolutePath
+                    }
+                    val rec = ExportRec(
+                        System.currentTimeMillis(), name, where, uri, shortScope(scopeSet.toList())
+                    )
+                    rec to pass.isBlank()
+                }
             }
-
-            val rec = ExportRec(
-                System.currentTimeMillis(), name, where, uri, shortScope(picked.toList())
-            )
-            recs.add(0, rec)
-            saveRecs(prefs, recs)
-            msg = (if (pass.isBlank()) "已导出（未加密），文件位置：" else "已加密导出，记得记住口令。文件位置：") + where
-            share(rec)
-        } catch (e: Exception) {
-            msg = "导出失败：${e.message ?: e.javaClass.simpleName}"
+            busy = false
+            res.onSuccess { (rec, plainOut) ->
+                recs.add(0, rec)
+                saveRecs(prefs, recs)
+                msg = (if (plainOut) "已导出（未加密），文件位置：" else "已加密导出，记得记住口令。文件位置：") + rec.path
+                share(rec)
+            }.onFailure { e ->
+                msg = "导出失败：${e.message ?: e.javaClass.simpleName}"
+            }
         }
     }
 
     val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val text = try {
-            ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-        } catch (e: Exception) {
-            msg = "读不了这个文件：${e.message ?: e.javaClass.simpleName}"
-            null
-        }
-        if (text == null) return@rememberLauncherForActivityResult
-        if (cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text)) {
-            askPassFor = text   // 密文先要口令
-        } else {
-            pendingJson = text
+        msg = "正在读取备份文件…"
+        scope.launch {
+            val text = runCatching {
+                kotlinx.coroutines.withContext(io) {
+                    ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }
+            }.getOrElse { e ->
+                msg = "读不了这个文件：${e.message ?: e.javaClass.simpleName}"
+                null
+            }
+            if (text == null) return@launch
+            msg = null
+            if (cn.zhangheng.shuqi.data.BackupCrypto.isEncrypted(text)) {
+                askPassFor = text   // 密文先要口令
+            } else {
+                pendingJson = text
+            }
         }
     }
 
     fun unlock(cipherText: String, pass: String) {
-        val plain = cn.zhangheng.shuqi.data.BackupCrypto.decrypt(cipherText, pass)
-        if (plain == null) {
-            msg = "口令不对，或者这个文件坏了，没有导入"
-        } else {
-            pendingJson = plain
-        }
         askPassFor = null
+        if (busy) return
+        busy = true
+        msg = "正在解口令…"
+        scope.launch {
+            // PBKDF2 六万次迭代在低端机上要几百毫秒，绝不能压在主线程
+            val plain = runCatching {
+                kotlinx.coroutines.withContext(io) {
+                    cn.zhangheng.shuqi.data.BackupCrypto.decrypt(cipherText, pass)
+                }
+            }.getOrNull()
+            busy = false
+            if (plain == null) {
+                msg = "口令不对，或者这个文件坏了，没有导入"
+            } else {
+                msg = null
+                pendingJson = plain
+            }
+        }
     }
 
     fun doImport(replace: Boolean) {
         val json = pendingJson ?: return
-        // 覆盖会先清空，动手前自动留一份现场，导错了还能捞回来
-        var snap = ""
-        if (replace) snap = Backup.snapshot("覆盖前")
-        val r = Backup.importJson(json, picked.toSet(), replace)
-        msg = if (r.ok && snap.isNotBlank()) {
-            r.message + "（导入前已自动存快照：$snap）"
-        } else {
-            r.message
+        if (busy) return
+        busy = true
+        msg = if (replace) "正在整份覆盖导入…" else "正在合并导入…"
+        val scopeSet = picked.toSet()
+        scope.launch {
+            val res = runCatching {
+                kotlinx.coroutines.withContext(io) {
+                    // 覆盖会先清空，动手前自动留一份现场，导错了还能捞回来
+                    val snap = if (replace) Backup.snapshot("覆盖前") else ""
+                    snap to Backup.importJson(json, scopeSet, replace)
+                }
+            }
+            busy = false
+            pendingJson = null
+            res.onSuccess { (snap, r) ->
+                msg = if (r.ok && snap.isNotBlank()) {
+                    r.message + "（导入前已自动存快照：$snap）"
+                } else {
+                    r.message
+                }
+                if (r.ok) {
+                    counts = Backup.counts()
+                    brief = Backup.brief()
+                    onChanged()
+                }
+            }.onFailure { e ->
+                msg = "导入失败：${e.message ?: e.javaClass.simpleName}"
+            }
         }
-        if (r.ok) {
-            counts = Backup.counts()
-            brief = Backup.brief()
-            onChanged()
-        }
-        pendingJson = null
     }
 
     fun copyPath(text: String) {

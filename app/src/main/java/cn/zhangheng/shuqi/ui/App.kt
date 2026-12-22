@@ -28,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +92,58 @@ fun App() {
             stack.add(Route.Home)
             stack.add(Route.Detail(id))
         }
+    }
+
+    // 每天第一次打开自动留一份整库快照（只留最近 5 份），
+    // 手滑删客户、换手机没备份时还能从应用私有目录捞回来
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("backup", android.content.Context.MODE_PRIVATE)
+        val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.CHINA)
+            .format(java.util.Date())
+        if (prefs.getString("autoSnapDay", "") == day) return@LaunchedEffect
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { cn.zhangheng.shuqi.data.Backup.snapshot("每日") }.getOrNull() ?: ""
+        }
+        if (ok.isNotBlank()) prefs.edit().putString("autoSnapDay", day).apply()
+    }
+
+    // 昨天库要是坏过（断电写坏之类），今天第一次打开要明确告诉用户，别让人以为数据凭空没了
+    var dbRepaired by remember {
+        mutableStateOf(
+            ctx.getSharedPreferences("backup", android.content.Context.MODE_PRIVATE)
+                .getLong("dbRepairedAt", 0L) > 0L
+        )
+    }
+    if (dbRepaired) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { },
+            title = { Text("数据库修过一次", fontSize = 16.sp) },
+            text = {
+                Text(
+                    "上次数据文件被写坏了（多半是断电或存储出问题），" +
+                        "已经把坏文件改名留底、重建了一个空库。\n\n" +
+                        "「备份与同步」页里有每天自动存的快照，点「恢复现场」就能把数据捞回来。",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    dbRepaired = false
+                    ctx.getSharedPreferences("backup", android.content.Context.MODE_PRIVATE)
+                        .edit().remove("dbRepairedAt").apply()
+                    stack.clear()
+                    stack.add(Route.Home)
+                    stack.add(Route.Backup)
+                }) { Text("去恢复") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    dbRepaired = false
+                    ctx.getSharedPreferences("backup", android.content.Context.MODE_PRIVATE)
+                        .edit().remove("dbRepairedAt").apply()
+                }) { Text("先这样") }
+            }
+        )
     }
 
     // 老客户来电：弹窗提示欠款 / 欠瓶

@@ -26,15 +26,23 @@ android {
         applicationId = "cn.zhangheng.shuqi"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.1.1"
+        versionCode = 13
+        versionName = "1.1.2"
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
+        // 只打 64 位：现在在用的手机都是 arm64，光这一条就能把高德那几份 so 砍掉 3 份
+        // （x86_64 那 14MB 是给模拟器留的，也一起去掉）
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 分享用的包也从 debug 签名，但代码该压还是要压：
+            // dex 从 32MB 压到几 MB，冷启动也会快一点
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }

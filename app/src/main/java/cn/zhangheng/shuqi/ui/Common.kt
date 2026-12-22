@@ -67,6 +67,21 @@ internal object DataRev {
     fun bump() { v++ }
 }
 
+/**
+ * 把查库挪到 IO 线程：keys 里任何一个变了就重查一次，返回 null 表示「还在路上」。
+ *
+ * 页面照样子写法：`val d = query(rev, DataRev.v) { Repo.xxx() }`
+ * d 为 null 时先画「载入中」，别在主线程里同步查 —— 老客户单子一多，
+ * 组合期同步查库就是「点进详情卡一下」的元凶。
+ */
+@Composable
+fun <T : Any> query(vararg keys: Any?, loader: () -> T): T? {
+    val st = androidx.compose.runtime.produceState<T?>(null, *keys) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loader() }
+    }
+    return st.value
+}
+
 /** 输入框配套的键盘：金额走小数点键盘，瓶数走纯数字，电话走拨号键盘 */
 val kMoney = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 val kInt = KeyboardOptions(keyboardType = KeyboardType.Number)
