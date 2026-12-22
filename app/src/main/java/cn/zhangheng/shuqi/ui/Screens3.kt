@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,9 +95,18 @@ private fun loadRecs(prefs: SharedPreferences): List<ExportRec> = try {
     emptyList()
 }
 
+/**
+ * 备份文件留多久。过期就自动删掉：导出的都是整套客户名单、电话、地址，
+ * 在 Download 里一躺就是明文，留一天多一天风险，7 天够打包去另一台手机了。
+ */
+private const val EXPORT_KEEP_DAYS = 7L
+
+private fun exportCutoff(): Long = System.currentTimeMillis() - EXPORT_KEEP_DAYS * 86400000L
+
+/** 导出记录只留最近一次，旧记录不再占位（文件按 7 天规则自己到期） */
 private fun saveRecs(prefs: SharedPreferences, list: List<ExportRec>) {
     val arr = JSONArray()
-    list.take(8).forEach { r ->
+    list.take(1).forEach { r ->
         arr.put(
             JSONObject()
                 .put("ts", r.ts).put("name", r.name).put("path", r.path)
@@ -104,6 +114,38 @@ private fun saveRecs(prefs: SharedPreferences, list: List<ExportRec>) {
         )
     }
     prefs.edit().putString("recs", arr.toString()).apply()
+}
+
+/**
+ * 删掉超过 7 天的备份文件，返回删了几个。
+ *
+ * 不看导出记录、直接扫位置：记录只留最近一次，旧文件的路由已经没人记得了，
+ * 只有扫目录才能保证它们也会被清掉。
+ */
+private fun purgeOldExports(ctx: Context): Int {
+    var n = 0
+    val cutoff = exportCutoff()
+
+    // 1) 应用私有目录：写不进公共目录时的兜底位置
+    try {
+        File(ctx.filesDir, "backup").listFiles()?.forEach { f ->
+            if (f.isFile && f.lastModified() < cutoff && f.delete()) n++
+        }
+    } catch (e: Exception) {
+    }
+
+    // 2) 公共「下载/送气助手」：只碰自己写进去的，超期的才删
+    try {
+        val sel = "(${MediaStore.Downloads.RELATIVE_PATH} LIKE ?) AND (${MediaStore.Downloads.DATE_ADDED}<?)"
+        val args = arrayOf(
+            "${Environment.DIRECTORY_DOWNLOADS}/送气助手%",
+            (cutoff / 1000).toString()
+        )
+        n += ctx.contentResolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, args)
+    } catch (e: Exception) {
+        // 有些 ROM 不给删，就算了；下次进来再试
+    }
+    return n
 }
 
 /**
@@ -204,7 +246,14 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     val prefs = remember { ctx.getSharedPreferences("backup", Context.MODE_PRIVATE) }
 
     val picked = remember { mutableStateListOf<String>().apply { addAll(Backup.ALL) } }
-    val recs = remember { mutableStateListOf<ExportRec>().apply { addAll(loadRecs(prefs)) } }
+    // 导出记录只留最近一次；超过 7 天的记录也不留着占位
+    val recs = remember {
+        mutableStateListOf<ExportRec>().apply {
+            addAll(loadRecs(prefs))
+            removeAll { it.ts < exportCutoff() }
+            while (size > 1) removeAt(size - 1)
+        }
+    }
     var counts by remember { mutableStateOf(Backup.counts()) }
     var brief by remember { mutableStateOf(Backup.brief()) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -222,6 +271,13 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     val taskBridge = remember { progressBridge { taskProg = it } }
     // 要删哪一条导出记录（弹一次确认，删的是磁盘上的备份文件）
     var askDelete by remember { mutableStateOf<ExportRec?>(null) }
+
+    // 进页面先把超过 7 天的旧备份清掉：导出的是整套客户名单，不该在手机里长期躺着
+    LaunchedEffect(Unit) {
+        val gone = kotlinx.coroutines.withContext(io) { purgeOldExports(ctx) }
+        saveRecs(prefs, recs)
+        if (gone > 0) msg = "已清掉 $gone 个超过 $EXPORT_KEEP_DAYS 天的旧备份文件"
+    }
 
     fun toggle(k: String) {
         if (picked.contains(k)) picked.remove(k) else picked.add(k)
@@ -287,7 +343,9 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
             busy = false
             taskProg = null
             res.onSuccess { (rec, plainOut) ->
-                recs.add(0, rec)
+                // 记录只留最近一次，旧的一条直接顶掉（旧文件按 7 天规则到期自清）
+                recs.clear()
+                recs.add(rec)
                 saveRecs(prefs, recs)
                 msg = (if (plainOut) "已导出（未加密），文件位置：" else "已加密导出，记得记住口令。文件位置：") + rec.path
                 share(rec)
@@ -518,6 +576,12 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                         saveRecs(prefs, recs)
                         msg = "导出记录已清空（文件还在下载目录里）"
                     })
+                    Text(
+                        "只留最近一次导出；文件 $EXPORT_KEEP_DAYS 天后自动删除（应用内和下载目录里的都算）。",
+                        fontSize = 10.5.sp,
+                        color = Sub,
+                        lineHeight = 15.sp
+                    )
                     recs.forEachIndexed { index, r ->
                         if (index > 0) {
                             Spacer(Modifier.height(8.dp))
