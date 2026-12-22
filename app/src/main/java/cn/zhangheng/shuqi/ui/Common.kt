@@ -140,6 +140,28 @@ fun dayTime(ts: Long): String {
 
 fun todayLabel(): String = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
 
+/** 列表右上角那种短日期：今天/昨天直接说，往前报月日，跨年才带年份 */
+fun dayShort(ts: Long): String {
+    if (ts <= 0L) return ""
+    val zero = java.util.Calendar.getInstance()
+    zero.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    zero.set(java.util.Calendar.MINUTE, 0)
+    zero.set(java.util.Calendar.SECOND, 0)
+    zero.set(java.util.Calendar.MILLISECOND, 0)
+    val days = ((zero.timeInMillis - ts) / 86400000L).toInt()
+    return when {
+        days <= 0 -> "今天"
+        days == 1 -> "昨天"
+        days in 2..6 -> "${days}天前"
+        else -> {
+            val d = Date(ts)
+            val y = SimpleDateFormat("yyyy", Locale.CHINA)
+            if (y.format(d) == y.format(Date())) SimpleDateFormat("M月d日", Locale.CHINA).format(d)
+            else SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(d)
+        }
+    }
+}
+
 /** 日期检索里显示的「12/20」 */
 fun mdText(ts: Long?): String =
     if (ts == null) "未选" else SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))

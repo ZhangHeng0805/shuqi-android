@@ -312,7 +312,13 @@ private fun CustomerRow(
                         Text("欠 ¥${money2(c.debt)}", fontSize = 12.sp, color = Warn,
                             fontWeight = FontWeight.Bold, style = TNUM)
                     } else {
-                        Text("不欠款", fontSize = 11.sp, color = Sub)
+                        // 不欠款就别占一行字说「不欠款」，报最近一次开单时间更有用
+                        Text(
+                            if (c.lastAt > 0) dayShort(c.lastAt) else "还没开过单",
+                            fontSize = 11.sp,
+                            color = Sub,
+                            style = TNUM
+                        )
                     }
                     if (c.bottles != 0) {
                         Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet, style = TNUM)

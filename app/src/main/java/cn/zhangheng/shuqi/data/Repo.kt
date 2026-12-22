@@ -423,7 +423,8 @@ object Repo {
               COALESCE(cb.bottles,
                 (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
                    WHERE b.customer_id=c.id)
-                  - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles
+                  - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles,
+              COALESCE((SELECT MAX(ts) FROM bill b3 WHERE b3.customer_id=c.id),0) AS last_at
             FROM customer c
             LEFT JOIN cust_balance cb ON cb.customer_id=c.id
             WHERE ?='%%' OR c.name LIKE ? OR c.note LIKE ?
@@ -437,7 +438,7 @@ object Repo {
             while (c.moveToNext()) {
                 out += CustomerBrief(
                     c.lng("id"), c.str("name"), c.str("phone"),
-                    c.dbl("debt"), c.int("bottles")
+                    c.dbl("debt"), c.int("bottles"), c.lng("last_at")
                 )
             }
         }
