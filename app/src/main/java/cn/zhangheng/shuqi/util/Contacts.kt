@@ -25,12 +25,29 @@ object Contacts {
     ) == PackageManager.PERMISSION_GRANTED
 
     /** 联系人显示名，用来在客户姓名空着时顺手填上。 */
-    fun displayName(ctx: Context, uri: Uri): String = try {
-        ctx.contentResolver.query(
-            uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME), null, null, null
-        )?.use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" } ?: ""
-    } catch (e: Exception) {
-        ""
+    fun displayName(ctx: Context, uri: Uri): String {
+        // 路线一：直接问所选的这个 uri
+        val direct = runCatching {
+            ctx.contentResolver.query(
+                uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME), null, null, null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" } ?: ""
+        }.getOrDefault("")
+        if (direct.isNotBlank()) return direct
+
+        // 路线二：没 READ_CONTACTS 权限时 uri 上往往读不到名字，
+        // 退到 entities 子表，跟读号码一样借选择器带过来的临时授权
+        return runCatching {
+            val entity = Uri.withAppendedPath(
+                uri, ContactsContract.Contacts.Entity.CONTENT_DIRECTORY
+            )
+            ctx.contentResolver.query(
+                entity,
+                arrayOf(ContactsContract.Contacts.Entity.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" } ?: ""
+        }.getOrDefault("")
     }
 
     /** 从系统通讯录返回的联系人 uri 里把号码读出来，带上是手机还是座机。 */

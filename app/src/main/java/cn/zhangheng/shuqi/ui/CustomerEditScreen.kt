@@ -87,6 +87,17 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
     var contactNums by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var contactNoNum by remember { mutableStateOf(false) }
     var contactNoPerm by remember { mutableStateOf(false) }
+    // 选了多个号码时要等用户挑一个，先把联系人 uri 留着，挑完再拿名字
+    var contactUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    // 姓名还空着就用通讯录里这个联系人的名字填上；已经手打过名字的不覆盖
+    val fillNameFromContact: (android.net.Uri) -> Unit = { u ->
+        if (name.isBlank()) {
+            val n = Contacts.displayName(ctx, u).trim()
+            if (n.isNotEmpty()) name = n
+        }
+    }
+
     val contactLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickContact()
     ) { uri ->
@@ -99,9 +110,13 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                     val (num, kind) = nums.first()
                     val curLabel = phones[idx].second
                     phones[idx] = num to (if (curLabel.isBlank()) kind else curLabel)
+                    fillNameFromContact(uri)
                     contactTarget = -1
                 }
-                else -> contactNums = nums
+                else -> {
+                    contactUri = uri
+                    contactNums = nums
+                }
             }
         } else {
             contactTarget = -1
@@ -310,7 +325,7 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
     val nums = contactNums
     if (nums != null) {
         AlertDialog(
-            onDismissRequest = { contactNums = null; contactTarget = -1 },
+            onDismissRequest = { contactNums = null; contactUri = null; contactTarget = -1 },
             title = { Text("选一个号码", fontSize = 16.sp) },
             text = {
                 Column {
@@ -325,7 +340,9 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                                         val cur = phones[idx].second
                                         phones[idx] = num to (if (cur.isBlank()) kind else cur)
                                     }
+                                    contactUri?.let { fillNameFromContact(it) }
                                     contactNums = null
+                                    contactUri = null
                                     contactTarget = -1
                                 }
                                 .padding(horizontal = 8.dp, vertical = 9.dp),
@@ -339,7 +356,7 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                 }
             },
             confirmButton = {
-                TextButton(onClick = { contactNums = null; contactTarget = -1 }) { Text("取消") }
+                TextButton(onClick = { contactNums = null; contactUri = null; contactTarget = -1 }) { Text("取消") }
             }
         )
     }
