@@ -157,36 +157,46 @@ fun AppBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(color)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (back) {
-            Text(
-                "‹",
-                color = Color.White,
-                fontSize = 26.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onBack?.invoke() }
-                    .padding(horizontal = 8.dp)
-            )
-            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .clickable { onBack?.invoke() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "‹",
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.offset(y = (-1).dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp)
             }
         }
         if (action != null) {
             Text(
                 action,
                 color = Color.White,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.18f))
                     .clickable { onAction?.invoke() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
             )
         }
     }
@@ -196,17 +206,22 @@ fun AppBar(
 fun CardBox(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    /** 卡片内边距。列表里一行一项的卡片传小一点，不然一屏放不下几条 */
+    pad: androidx.compose.ui.unit.Dp = 15.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // 以前只有 1dp 阴影，在浅灰背景上几乎看不出卡片边界；改成细描边 + 更圆的角，
+    // 整页看起来才有「一块一块」的层次。阴影只留一丝，防止描边在某些 ROM 上被抠掉。
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(14.dp),
-        shadowElevation = 1.dp,
+        shape = RoundedCornerShape(16.dp),
+        shadowElevation = 0.5.dp,
+        border = androidx.compose.foundation.BorderStroke(0.9.dp, CardLine),
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
-        Column(Modifier.padding(14.dp), content = content)
+        Column(Modifier.padding(pad), content = content)
     }
 }
 

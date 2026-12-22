@@ -281,11 +281,11 @@ private fun CustomerRow(
     onDelete: (Long) -> Unit
 ) {
     SwipeDelete(onDelete = { onDelete(c.id) }) {
-        CardBox(onClick = { if (pickMode) onPick(c.id) else onOpen(c.id) }) {
+        CardBox(onClick = { if (pickMode) onPick(c.id) else onOpen(c.id) }, pad = 12.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(RoundedCornerShape(11.dp))
                         .background(BlueSoft),
                     contentAlignment = Alignment.Center
@@ -294,26 +294,28 @@ private fun CustomerRow(
                         c.name.take(1),
                         color = Blue,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 15.sp
                     )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(c.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(c.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(
                         if (c.phone.isBlank()) "无电话" else c.phone,
-                        fontSize = 11.5.sp,
-                        color = Sub
+                        fontSize = 11.sp,
+                        color = Sub,
+                        maxLines = 1
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     if (c.debt > 0) {
-                        Text("欠 ¥${money2(c.debt)}", fontSize = 12.sp, color = Warn, fontWeight = FontWeight.Bold)
+                        Text("欠 ¥${money2(c.debt)}", fontSize = 12.sp, color = Warn,
+                            fontWeight = FontWeight.Bold, style = TNUM)
                     } else {
-                        Text("不欠款", fontSize = 11.5.sp, color = Sub)
+                        Text("不欠款", fontSize = 11.sp, color = Sub)
                     }
                     if (c.bottles != 0) {
-                        Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet)
+                        Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet, style = TNUM)
                     }
                 }
             }

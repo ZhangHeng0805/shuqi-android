@@ -25,6 +25,8 @@ val Violet = Color(0xFF6D28D9)
 val VioletSoft = Color(0xFFF1EBFE)
 val Danger = Color(0xFFDC2626)
 val DangerSoft = Color(0xFFFDECEC)
+/** 卡片描边：比背景深一档，比分割线再浅一点，卡片在浅灰底上才立得住 */
+val CardLine = Color(0xFFECF0F6)
 
 private val scheme = lightColorScheme(
     primary = Blue,
@@ -51,6 +53,13 @@ private val typo = Typography(
     bodySmall = TextStyle(fontSize = 12.sp, color = Sub),
     labelSmall = TextStyle(fontSize = 11.sp, color = Sub)
 )
+
+/**
+ * 金额、瓶数这类数字用等宽字形（tabular figures）：
+ * Roboto 的 1 比 8 窄不少，竖排一串 ¥145.00 / ¥8,835.00 时右边缘会参差不齐，
+ * 加上这个就不抖了。Text 里 `style = TNUM` 即可，字号颜色照常用参数覆盖。
+ */
+val TNUM = TextStyle(fontFeatureSettings = "tnum")
 
 @Composable
 fun ShuqiTheme(content: @Composable () -> Unit) {

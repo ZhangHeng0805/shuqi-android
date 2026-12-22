@@ -455,17 +455,19 @@ private fun BottomBar(route: Route, onTab: (Route) -> Unit) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        // 选中项垫一层淡蓝底，比只换个字色更容易一眼看到在哪个页
+                        .then(if (sel) Modifier.background(BlueSoft) else Modifier)
                         .clickable { onTab(r) }
-                        .padding(horizontal = 18.dp, vertical = 2.dp)
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
                 ) {
                     Text(
                         icon,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         color = if (sel) Blue else Sub,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(1.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         label,
                         fontSize = 10.5.sp,

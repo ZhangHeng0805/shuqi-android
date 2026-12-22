@@ -193,15 +193,9 @@ fun PayMixCard(
         Spacer(Modifier.height(10.dp))
 
         if (total <= 0.001) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFF1F3F7))
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("今天还没收到钱", fontSize = 10.5.sp, color = Sub)
+            // 空的时候别再画一条灰色空槽，看着像加载失败；一句话说清楚就行
+            Spacer(Modifier.height(2.dp))
+            Text("今天还没收到钱，开单收款后这里按现金 / 微信 / 支付宝拆开看", fontSize = 11.sp, color = Sub)
             return@CardBox
         }
 

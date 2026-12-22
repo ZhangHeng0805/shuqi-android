@@ -3,6 +3,7 @@ package cn.zhangheng.shuqi.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -128,15 +129,9 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                     onNav(Route.Backup)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickBtn(
-                    if (callOn) "✓" else "☎",
-                    "来电识别",
-                    if (callOn) "已开启" else "未开启",
-                    if (callOn) Ok else Ink2,
-                    if (callOn) OkSoft else Color(0xFFF1F3F7),
-                    Modifier.weight(1f)
-                ) {
+            // 来电识别：原来独占一整行大卡，就一句话的事，改成一指高的状态条
+            CardBox(
+                onClick = {
                     if (callOn) {
                         CallWatch.stop(ctx)
                         callOn = false
@@ -153,6 +148,43 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                     } else {
                         callPerm.launch(callPerms())
                     }
+                }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (callOn) OkSoft else Color(0xFFF1F3F7)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (callOn) "✓" else "☎",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (callOn) Ok else Ink2
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "来电识别",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = InkDark
+                        )
+                        Text(
+                            if (callOn) "来电时弹窗显示客户名和欠款" else "没开，来电时看不出是谁",
+                            fontSize = 11.sp,
+                            color = if (callOn) Ok else Sub
+                        )
+                    }
+                    Text(
+                        if (callOn) "关闭" else "开启",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (callOn) Sub else Blue
+                    )
                 }
             }
 
@@ -203,21 +235,12 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                     )
                 }
                 Spacer(Modifier.height(11.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark)
-                    BigKV(
-                        "实收",
-                        "¥${money2(rep.cash + rep.wechat + rep.alipay + rep.repayTotal)}",
-                        Ok
-                    )
-                    BigKV(
-                        "挂账未结",
-                        "¥${money2(rep.debtTotal)}",
-                        if (rep.debtTotal > 0.001) Warn else InkDark
-                    )
+                Row(Modifier.fillMaxWidth()) {
+                    BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark, Modifier.weight(1f))
+                    BigKV("实收", "¥${money2(rep.cash + rep.wechat + rep.alipay + rep.repayTotal)}",
+                        Ok, Modifier.weight(1f), TextAlign.Center)
+                    BigKV("挂账未结", "¥${money2(rep.debtTotal)}",
+                        if (rep.debtTotal > 0.001) Warn else InkDark, Modifier.weight(1f), TextAlign.End)
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -228,26 +251,19 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    SmallKV("现金", "¥${money2(rep.cash)}")
-                    SmallKV("微信", "¥${money2(rep.wechat)}")
-                    SmallKV("支付宝", "¥${money2(rep.alipay)}")
-                    SmallKV("收回", "¥${money2(rep.repayTotal)}", Ok)
+                Row(Modifier.fillMaxWidth()) {
+                    SmallKV("现金", "¥${money2(rep.cash)}", InkDark, Modifier.weight(1f))
+                    SmallKV("微信", "¥${money2(rep.wechat)}", InkDark, Modifier.weight(1f), TextAlign.Center)
+                    SmallKV("支付宝", "¥${money2(rep.alipay)}", InkDark, Modifier.weight(1f), TextAlign.Center)
+                    SmallKV("收回", "¥${money2(rep.repayTotal)}", Ok, Modifier.weight(1f), TextAlign.End)
                 }
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    SmallKV("满瓶库存", "${rep.fullLeft}", Blue)
-                    SmallKV("空瓶待充", "${rep.emptyLeft}")
-                    SmallKV("客户欠瓶", "${rep.atCustomer}")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    SmallKV("满瓶库存", "${rep.fullLeft}", Blue, Modifier.weight(1f))
+                    SmallKV("空瓶待充", "${rep.emptyLeft}", InkDark, Modifier.weight(1f), TextAlign.Center)
+                    SmallKV("客户欠瓶", "${rep.atCustomer}", InkDark, Modifier.weight(1f), TextAlign.Center)
                     Text(
                         "结存 ›",
                         fontSize = 11.5.sp,
@@ -393,20 +409,21 @@ private fun QuickBtn(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Color.White)
+            .border(0.9.dp, CardLine, RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(vertical = 9.dp, horizontal = 4.dp),
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(34.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(bg),
             contentAlignment = Alignment.Center
         ) {
-            Text(icon, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = color)
+            Text(icon, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color)
         }
         Spacer(Modifier.height(5.dp))
         Text(
@@ -421,19 +438,53 @@ private fun QuickBtn(
 }
 
 @Composable
-private fun BigKV(key: String, value: String, valueColor: Color = InkDark) {
-    Column {
+private fun BigKV(
+    key: String,
+    value: String,
+    valueColor: Color = InkDark,
+    modifier: Modifier = Modifier,
+    align: TextAlign = TextAlign.Start
+) {
+    Column(modifier, horizontalAlignment = when (align) {
+        TextAlign.End -> Alignment.End
+        TextAlign.Center -> Alignment.CenterHorizontally
+        else -> Alignment.Start
+    }) {
         Text(key, fontSize = 11.sp, color = Sub)
         Spacer(Modifier.height(2.dp))
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = valueColor)
+        Text(
+            value,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            style = TNUM,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
-private fun SmallKV(key: String, value: String, valueColor: Color = InkDark) {
-    Column {
+private fun SmallKV(
+    key: String,
+    value: String,
+    valueColor: Color = InkDark,
+    modifier: Modifier = Modifier,
+    align: TextAlign = TextAlign.Start
+) {
+    Column(modifier, horizontalAlignment = when (align) {
+        TextAlign.End -> Alignment.End
+        TextAlign.Center -> Alignment.CenterHorizontally
+        else -> Alignment.Start
+    }) {
         Text(key, fontSize = 10.5.sp, color = Sub, maxLines = 1)
         Spacer(Modifier.height(1.dp))
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = valueColor)
+        Text(
+            value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            style = TNUM,
+            maxLines = 1
+        )
     }
 }
