@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.shuqi.data.Repo
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /** 记账单里混排的一条：kind = day（日结现金）/ out（开销） */
@@ -84,6 +86,99 @@ private fun MiniMoney(label: String, value: Double, color: Color) {
         Text(label, fontSize = 10.sp, color = Sub)
         Spacer(Modifier.width(3.dp))
         Text("¥${money(value)}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color)
+    }
+}
+
+/**
+ * 一笔开销的表单：金额 + 花在哪 + 记哪天。
+ * 新记和改旧的用同一个，省得两边字段各改一半对不上。
+ */
+@Composable
+private fun OutDialog(
+    title: String,
+    today: Long,
+    initAmount: String,
+    initNote: String,
+    initDay: Long,
+    confirmText: String,
+    hint: String,
+    onSave: (amount: Double, note: String, day: Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var outAmount by remember { mutableStateOf(initAmount) }
+    var outNote by remember { mutableStateOf(initNote) }
+    var outDay by remember { mutableStateOf(initDay) }
+    var outPick by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontSize = 16.sp) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = outAmount,
+                    onValueChange = { outAmount = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    keyboardOptions = kMoney,
+                    label = { Text("花了多少钱", fontSize = 11.sp) },
+                    prefix = { Text("¥", fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = outNote,
+                    onValueChange = { outNote = it },
+                    label = { Text("花在哪了（可不填）", fontSize = 11.sp) },
+                    placeholder = { Text("进货、修车、加油、吃饭…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    FilterChip("今天", -1, outDay == today) { outDay = today }
+                    FilterChip("昨天", -1, outDay == today - 86400000L) {
+                        outDay = today - 86400000L
+                    }
+                    FilterChip(
+                        if (outDay == today || outDay == today - 86400000L) "选日期"
+                        else "${mdText(outDay)} 改",
+                        -1,
+                        outDay != today && outDay != today - 86400000L
+                    ) { outPick = true }
+                }
+                Spacer(Modifier.height(8.dp))
+                Hint(
+                    "记在 ${mdText(outDay)}${if (outDay == today) "（今天）" else "（补录）"}，$hint",
+                    Ink2,
+                    Color(0xFFF4F6FA)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val v = outAmount.toDoubleOrNull() ?: 0.0
+                if (v > 0) onSave(v, outNote.trim(), outDay)
+                onDismiss()
+            }) { Text(confirmText) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+    if (outPick) {
+        DayPickDialog(
+            title = "这笔开销记在哪天",
+            init = outDay,
+            onPick = { d ->
+                outDay = d
+                outPick = false
+            },
+            onDismiss = { outPick = false }
+        )
     }
 }
 
@@ -143,6 +238,8 @@ fun CashScreen(onBack: () -> Unit) {
         (wechatIn.toDoubleOrNull() ?: 0.0) + (alipayIn.toDoubleOrNull() ?: 0.0)
 
     var addOut by remember { mutableStateOf(false) }
+    // 点明细里的一笔开销 → 带着原值打开同一个表单改
+    var editOut by remember { mutableStateOf<CashItem?>(null) }
     var delOut by remember { mutableStateOf<Long?>(null) }
     var delDay by remember { mutableStateOf<Long?>(null) }
 
@@ -163,6 +260,7 @@ fun CashScreen(onBack: () -> Unit) {
     }
 
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -388,7 +486,11 @@ fun CashScreen(onBack: () -> Unit) {
             shown.forEach { item ->
                 if (item.kind == "day") {
                     SwipeDelete(onDelete = { delDay = item.day }) {
-                        CardBox {
+                        CardBox(onClick = {
+                            // 这天的日结就在上面那张表单里改：切到这天，再滚回去
+                            selDay = item.day
+                            scope.launch { scroll.animateScrollTo(0) }
+                        }) {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -419,7 +521,7 @@ fun CashScreen(onBack: () -> Unit) {
                     }
                 } else {
                     SwipeDelete(onDelete = { delOut = item.outId }) {
-                        CardBox {
+                        CardBox(onClick = { editOut = item }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -452,85 +554,39 @@ fun CashScreen(onBack: () -> Unit) {
     }
 
     if (addOut) {
-        var outAmount by remember { mutableStateOf("") }
-        var outNote by remember { mutableStateOf("") }
-        // 开销也能补录：默认今天，可以选前几天
-        var outDay by remember { mutableStateOf(today) }
-        var outPick by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { addOut = false },
-            title = { Text("记一笔开销", fontSize = 16.sp) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = outAmount,
-                        onValueChange = { outAmount = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        keyboardOptions = kMoney,
-                        label = { Text("花了多少钱", fontSize = 11.sp) },
-                        prefix = { Text("¥", fontSize = 13.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = outNote,
-                        onValueChange = { outNote = it },
-                        label = { Text("花在哪了（可不填）", fontSize = 11.sp) },
-                        placeholder = { Text("进货、修车、加油、吃饭…") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        FilterChip("今天", -1, outDay == today) { outDay = today }
-                        FilterChip("昨天", -1, outDay == today - 86400000L) {
-                            outDay = today - 86400000L
-                        }
-                        FilterChip(
-                            if (outDay == today || outDay == today - 86400000L) "选日期"
-                            else "${mdText(outDay)} 改",
-                            -1,
-                            outDay != today && outDay != today - 86400000L
-                        ) { outPick = true }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Hint(
-                        "记在 ${mdText(outDay)}${if (outDay == today) "（今天）" else "（补录）"}，只记在记账单里，不影响客户欠款和开单金额。",
-                        Ink2,
-                        Color(0xFFF4F6FA)
-                    )
-                }
+        OutDialog(
+            title = "记一笔开销",
+            today = today,
+            initAmount = "",
+            initNote = "",
+            initDay = today,
+            confirmText = "记下",
+            hint = "只记在记账单里，不影响客户欠款和开单金额。",
+            onSave = { amount, outNote, outDay ->
+                Repo.saveCashOut(amount, outNote, outDay)
+                rev++
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val v = outAmount.toDoubleOrNull() ?: 0.0
-                    if (v > 0) {
-                        Repo.saveCashOut(v, outNote.trim(), outDay)
-                        rev++
-                    }
-                    addOut = false
-                }) { Text("记下") }
-            },
-            dismissButton = { TextButton(onClick = { addOut = false }) { Text("取消") } }
+            onDismiss = { addOut = false }
         )
-        if (outPick) {
-            DayPickDialog(
-                title = "这笔开销记在哪天",
-                init = outDay,
-                onPick = { d ->
-                    outDay = d
-                    outPick = false
-                },
-                onDismiss = { outPick = false }
-            )
-        }
+    }
+
+    // 明细里点一笔开销，就地改金额 / 备注 / 日期
+    val editing = editOut
+    if (editing != null) {
+        OutDialog(
+            title = "改这笔开销",
+            today = today,
+            initAmount = money2(editing.amount),
+            initNote = editing.note,
+            initDay = editing.day,
+            confirmText = "保存修改",
+            hint = "改完开销合计会跟着变，客户欠款和开单金额不受影响。",
+            onSave = { amount, outNote, outDay ->
+                Repo.updateCashOut(editing.outId!!, amount, outNote, outDay)
+                rev++
+            },
+            onDismiss = { editOut = null }
+        )
     }
 
     val doId = delOut

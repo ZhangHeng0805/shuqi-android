@@ -1254,6 +1254,31 @@ object Repo {
         invalidate()
     }
 
+    /**
+     * 改一笔已记的开销：金额、备注、记在哪天都能动。
+     * 换日期时保留原来那笔的钟点（14:18 改到前天还是 14:18），只换「哪一天」，
+     * 不然明细里同一笔的时间会跳到当前时刻，自己对账时都认不出是同一笔。
+     */
+    fun updateCashOut(id: Long, amount: Double, note: String, day: Long) {
+        var offset = 0L
+        r().rawQuery("SELECT ts,day FROM cash_out WHERE id=?", arrayOf(id.toString())).use { c ->
+            if (c.moveToFirst()) {
+                offset = (c.getLong(0) - c.getLong(1)).coerceIn(0L, 86399999L)
+            }
+        }
+        w().update(
+            "cash_out",
+            ContentValues().apply {
+                put("ts", day + offset)
+                put("day", day)
+                put("amount", amount)
+                put("note", note)
+            },
+            "id=?", arrayOf(id.toString())
+        )
+        invalidate()
+    }
+
     /** 从某天起的开销合计（传本月 1 号就是本月开销） */
     fun cashOutSum(from: Long, to: Long = Long.MAX_VALUE): Double {
         var sum = 0.0
