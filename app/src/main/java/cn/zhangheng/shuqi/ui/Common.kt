@@ -523,8 +523,11 @@ fun SwipeDelete(
         Box(
             Modifier
                 .matchParentSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Danger),
+                .clip(RoundedCornerShape(16.dp))
+                // 红底别静止铺着：它和上层卡片的圆角、描边差着半个像素，
+                // 平时就从四边透出一圈红，看着像给这一行套了个红框。
+                // 跟着滑动距离渐显，松开手弹回去就消失。
+                .background(Danger.copy(alpha = (-off.value / actionPx).coerceIn(0f, 1f))),
             contentAlignment = Alignment.CenterEnd
         ) {
             Box(
