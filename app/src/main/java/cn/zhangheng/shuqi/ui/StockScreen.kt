@@ -237,7 +237,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                             label = { Text("满瓶", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         OutlinedTextField(
                             value = e,
@@ -246,7 +247,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                             label = { Text("空瓶", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -257,7 +259,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                         placeholder = { Text(if (isScrap) "锈穿 / 检测不合格 / 丢失" else "新买的瓶") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     if (over) {
                         Spacer(Modifier.height(6.dp))
@@ -299,7 +302,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                             label = { Text("满瓶", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         OutlinedTextField(
                             value = e,
@@ -308,7 +312,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                             label = { Text("空瓶", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                     }
                 }

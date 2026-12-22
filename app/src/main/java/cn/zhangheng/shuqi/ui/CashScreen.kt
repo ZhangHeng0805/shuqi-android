@@ -74,7 +74,8 @@ private fun MoneyField(label: String, hint: String, value: String, accent: Color
             prefix = { Text("¥", fontSize = 12.sp) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            colors = fieldColors()
         )
     }
 }
@@ -122,7 +123,8 @@ private fun OutDialog(
                     prefix = { Text("¥", fontSize = 13.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -132,7 +134,8 @@ private fun OutDialog(
                     placeholder = { Text("进货、修车、加油、吃饭…") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -327,7 +330,8 @@ fun CashScreen(onBack: () -> Unit) {
                     placeholder = { Text("今天收了 600，拿 200 进货…") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -459,7 +463,8 @@ fun CashScreen(onBack: () -> Unit) {
                 trailingIcon = { ClearTrailing(kw) { kw = "" } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors()
             )
 
             val kwT = kw.trim()

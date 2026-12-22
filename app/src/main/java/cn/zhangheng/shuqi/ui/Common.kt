@@ -26,9 +26,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,6 +91,29 @@ fun <T : Any> query(vararg keys: Any?, loader: () -> T): T? {
 val kMoney = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 val kInt = KeyboardOptions(keyboardType = KeyboardType.Number)
 val kPhone = KeyboardOptions(keyboardType = KeyboardType.Phone)
+
+/**
+ * 统一的输入框配色，所有 OutlinedTextField 都传它。
+ *
+ * 默认的 OutlinedTextField 没聚焦时边框取 colorScheme.outline，那个色是照着分割线调的，
+ * 铺在白底弹窗上几乎看不见 —— 看起来就是一行提示文字浮着，不知道哪里能点、能输多长。
+ * 这里给：看得清的灰蓝描边 + 一层极浅的底，聚焦时换成蓝边白底、蓝色光标，
+ * 顺便把 label / placeholder 的颜色也统一了（Material 默认偏灰，小字号下更糊）。
+ */
+@Composable
+fun fieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = InkDark,
+    unfocusedTextColor = InkDark,
+    focusedContainerColor = Color.White,
+    unfocusedContainerColor = Color(0xFFF7F9FC),
+    focusedBorderColor = Blue,
+    unfocusedBorderColor = Color(0xFFC7D0DE),
+    cursorColor = Blue,
+    focusedLabelColor = Blue,
+    unfocusedLabelColor = Sub,
+    focusedPlaceholderColor = Sub,
+    unfocusedPlaceholderColor = Sub
+)
 
 fun money(v: Double): String =
     if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.CHINA, "%.2f", v)

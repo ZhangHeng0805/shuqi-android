@@ -146,7 +146,8 @@ fun BillScreen(
                             singleLine = true,
                             prefix = { Text("¥", fontSize = 13.sp) },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.width(96.dp)
+                            modifier = Modifier.width(96.dp),
+                            colors = fieldColors()
                         )
                         Spacer(Modifier.width(8.dp))
                         Stepper(q) { nv ->
@@ -217,7 +218,8 @@ fun BillScreen(
                                 placeholder = { Text("装管阀", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                colors = fieldColors()
                             )
                             Spacer(Modifier.width(8.dp))
                             OutlinedTextField(
@@ -230,7 +232,8 @@ fun BillScreen(
                                 prefix = { Text("¥", fontSize = 13.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.width(104.dp)
+                                modifier = Modifier.width(104.dp),
+                                colors = fieldColors()
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -302,7 +305,8 @@ fun BillScreen(
                     minLines = 2,
                     maxLines = 4,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -415,7 +419,8 @@ private fun PayField(label: String, value: String, onChange: (String) -> Unit, m
         singleLine = true,
         shape = RoundedCornerShape(10.dp),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = modifier
+        modifier = modifier,
+        colors = fieldColors()
     )
 }
 

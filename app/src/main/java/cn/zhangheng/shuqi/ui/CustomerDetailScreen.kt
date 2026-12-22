@@ -679,7 +679,8 @@ fun CustomerDetailScreen(
                         placeholder = { Text("收款金额") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.height(8.dp))
                     Text("收的什么钱", fontSize = 11.5.sp, color = Ink2)
@@ -707,7 +708,8 @@ fun CustomerDetailScreen(
                         placeholder = { Text("微信收的 / 抹零…") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                 }
             },

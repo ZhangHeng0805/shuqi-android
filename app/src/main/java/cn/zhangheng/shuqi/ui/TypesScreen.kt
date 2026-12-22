@@ -136,7 +136,8 @@ fun TypesScreen(onBack: () -> Unit) {
                         label = { Text("名称（大瓶 / 小瓶 / 中瓶…）", fontSize = 11.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,7 +148,8 @@ fun TypesScreen(onBack: () -> Unit) {
                             label = { Text("重量 kg", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         OutlinedTextField(
                             value = sell,
@@ -156,7 +158,8 @@ fun TypesScreen(onBack: () -> Unit) {
                             label = { Text("售价 ¥", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -168,7 +171,8 @@ fun TypesScreen(onBack: () -> Unit) {
                             label = { Text("充气价 ¥", fontSize = 11.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("启用", fontSize = 11.sp, color = Sub)

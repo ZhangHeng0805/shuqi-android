@@ -89,7 +89,8 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit, onSeeAll: () -> Unit = {
                         placeholder = { Text("气站名字（可空）", fontSize = 13.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        colors = fieldColors()
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -112,7 +113,8 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit, onSeeAll: () -> Unit = {
                             singleLine = true,
                             prefix = { Text("¥", fontSize = 13.sp) },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.width(96.dp)
+                            modifier = Modifier.width(96.dp),
+                            colors = fieldColors()
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -147,7 +149,8 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit, onSeeAll: () -> Unit = {
                         singleLine = true,
                         prefix = { Text("¥", fontSize = 13.sp) },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.width(8.dp))
                     SmallChip("付清") { paid = if (amount > 0) money(amount) else "" }

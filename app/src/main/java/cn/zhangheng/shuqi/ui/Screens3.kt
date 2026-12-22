@@ -794,7 +794,8 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
@@ -804,7 +805,8 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.height(8.dp))
                     if (tooShort) {
@@ -859,7 +861,8 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
                     )
                     Spacer(Modifier.height(8.dp))
                     Hint("口令不对解不开；文件被改过也解不开，会直接拒绝导入。", Ink2, Color(0xFFF4F6FA))

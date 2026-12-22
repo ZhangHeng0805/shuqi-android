@@ -157,7 +157,8 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                     label = { Text("客户姓名 / 店名", fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -166,7 +167,8 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                     label = { Text("备注（楼层、门口朝向、用气习惯…）", fontSize = 12.sp) },
                     minLines = 2,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors()
                 )
             }
 
@@ -188,7 +190,8 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                             placeholder = { Text("手机号", fontSize = 13.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -242,7 +245,8 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                             placeholder = { Text("小区 / 楼栋 / 门牌", fontSize = 13.sp) },
                             minLines = 1,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
                         )
                         Spacer(Modifier.width(8.dp))
                         VStack1(

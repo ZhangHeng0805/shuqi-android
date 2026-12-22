@@ -37,7 +37,10 @@ private val scheme = lightColorScheme(
     onSurface = InkDark,
     surfaceVariant = Color(0xFFF7F8FB),
     onSurfaceVariant = Ink2,
-    outline = LineColor
+    // 输入框没聚焦时的描边取这个色。定太浅（原来的 LineColor）在白底弹窗里等于没有边框，
+    // 只剩一行提示文字飘着，看着像透明的输入区。
+    outline = Color(0xFFC7D0DE),
+    outlineVariant = LineColor
 )
 
 private val typo = Typography(

@@ -97,7 +97,8 @@ fun CustomersScreen(
                 trailingIcon = { ClearTrailing(q) { q = "" } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors()
             )
         }
         // 底部让位统一在 App 里做了（非标签页给 navigationBarsPadding），这里不用再补
