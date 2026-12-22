@@ -43,6 +43,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     val stock = remember(rev, DataRev.v) { Repo.stock() }
     var openingFor by remember { mutableStateOf<BottleType?>(null) }
     var adjFor by remember { mutableStateOf<Pair<BottleType, String>?>(null) }
+    // 买瓶 / 退瓶 / 押瓶 / 卖瓶 的录入弹窗，null 表示没打开
+    var moveKind by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -68,6 +70,41 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                     KV("空瓶合计", "${stock.sumOf { it.empty }}", Ink2)
                     KV("客户欠瓶", "${stock.sumOf { it.atCustomer }}", Violet)
                 }
+            }
+
+            // 瓶进出：买瓶、退瓶进来，押瓶、卖瓶出去，都能顺手记一笔钱
+            CardBox {
+                Text("瓶进出", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "买瓶、退瓶让库存变多；押瓶、卖瓶让库存变少。钱可以不填，填了就记在今日统计里。",
+                    fontSize = 11.sp,
+                    color = Sub
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MoveButton("买瓶", Ok, OkSoft, Modifier.weight(1f)) {
+                        moveKind = "买瓶"
+                    }
+                    MoveButton("退瓶", Blue, BlueSoft, Modifier.weight(1f)) {
+                        moveKind = "退瓶"
+                    }
+                    MoveButton("押瓶", Violet, VioletSoft, Modifier.weight(1f)) {
+                        moveKind = "押瓶"
+                    }
+                    MoveButton("卖瓶", Warn, WarnSoft, Modifier.weight(1f)) {
+                        moveKind = "卖瓶"
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                val flow = remember(rev, DataRev.v) { Repo.bottleFlow(todayStart(), Long.MAX_VALUE) }
+                Text(
+                    if (flow.isEmpty) "今天还没有瓶进出"
+                    else "今天：买 ${flow.buyQty} · 退 ${flow.backQty} · 押 ${flow.depositQty} · " +
+                        "卖 ${flow.sellQty}　净 ${if (flow.net >= 0) "+" else "−"}¥${money2(kotlin.math.abs(flow.net))}",
+                    fontSize = 11.sp,
+                    color = if (flow.isEmpty) Sub else Ink2
+                )
             }
 
             stock.forEach { s ->
@@ -108,17 +145,6 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "新增",
-                            fontSize = 11.sp,
-                            color = Ok,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(OkSoft)
-                                .clickable { adjFor = s.type to "新增" }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
                             "报废",
                             fontSize = 11.sp,
                             color = Danger,
@@ -150,16 +176,34 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                         CardBox {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    val sign = if (a.kind == "报废") "−" else "+"
+                                    val down = a.kind == "报废" || a.kind == "押瓶" || a.kind == "卖瓶"
+                                    fun sign(v: Int) = if (v > 0) "+" else "−"
+                                    val cnt = buildString {
+                                        if (a.fullDelta != 0) append("满 ${sign(a.fullDelta)}${kotlin.math.abs(a.fullDelta)}")
+                                        if (a.emptyDelta != 0) {
+                                            if (isNotEmpty()) append("　")
+                                            append("空 ${sign(a.emptyDelta)}${kotlin.math.abs(a.emptyDelta)}")
+                                        }
+                                    }
                                     Text(
-                                        "${a.typeName}　${a.kind}　满 ${sign}${kotlin.math.abs(a.fullDelta)}　" +
-                                            "空 ${sign}${kotlin.math.abs(a.emptyDelta)}",
+                                        "${a.typeName}　${a.kind}　$cnt",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = if (a.kind == "报废") Danger else Ok
+                                        color = when {
+                                            a.kind == "报废" -> Danger
+                                            a.kind == "押瓶" || a.kind == "卖瓶" -> Violet
+                                            else -> Ok
+                                        }
                                     )
+                                    val tail = buildString {
+                                        // 买瓶、退瓶是花出去，押瓶、卖瓶是收进来
+                                        if (a.amount > 0) {
+                                            append(if (down) "　收 ¥${money(a.amount)}" else "　花 ¥${money(a.amount)}")
+                                        }
+                                        if (a.note.isNotBlank()) append("　${a.note}")
+                                    }
                                     Text(
-                                        dateTime(a.ts) + if (a.note.isNotBlank()) "　${a.note}" else "",
+                                        dateTime(a.ts) + tail,
                                         fontSize = 10.5.sp,
                                         color = Sub
                                     )
@@ -171,7 +215,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
             }
 
             Hint("满瓶＝库里有气的；空瓶＝在店里等着去气站充的；欠瓶＝客户家里还没收回的空瓶。三项加起来就是你的总瓶数。")
-            Hint("「新增」是新买了瓶、「报废」是锈穿、检测不合格或丢了，两种都会直接改库存，记错了可以在下面删掉。")
+            Hint("「瓶进出」记买瓶、退瓶、押瓶、卖瓶，库存和钱一起动；「报废」是锈穿、检测不合格或丢了，只动库存。记错了在下面那条上左滑删掉。")
             Spacer(Modifier.height(72.dp))
         }
         BackToTopButton(
@@ -186,43 +230,18 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     val adj = adjFor
     if (adj != null) {
         val type = adj.first
-        val kind0 = adj.second
         val cur = stock.firstOrNull { it.type.id == type.id }
-        var kind by remember(adj) { mutableStateOf(kind0) }
         var f by remember(adj) { mutableStateOf("") }
         var e by remember(adj) { mutableStateOf("") }
         var note by remember(adj) { mutableStateOf("") }
-        val isScrap = kind == "报废"
         val fi = f.toIntOrNull() ?: 0
         val ei = e.toIntOrNull() ?: 0
-        val over = isScrap && cur != null && (fi > cur.full || ei > cur.empty)
+        val over = cur != null && (fi > cur.full || ei > cur.empty)
         AlertDialog(
             onDismissRequest = { adjFor = null },
-            title = { Text("${type.name} 库存调整", fontSize = 16.sp) },
+            title = { Text("${type.name} 报废", fontSize = 16.sp) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("新增", "报废").forEach { k ->
-                            val on = kind == k
-                            Text(
-                                k,
-                                fontSize = 12.sp,
-                                color = if (on) Color.White else Ink2,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(
-                                        when {
-                                            !on -> Color(0xFFF4F6FA)
-                                            k == "报废" -> Danger
-                                            else -> Ok
-                                        }
-                                    )
-                                    .clickable { kind = k }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
                     Text(
                         if (cur != null) "现在有 满 ${cur.full}　空 ${cur.empty}" else "",
                         fontSize = 11.5.sp,
@@ -256,7 +275,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                         value = note,
                         onValueChange = { note = it },
                         label = { Text("备注（可不填）", fontSize = 11.sp) },
-                        placeholder = { Text(if (isScrap) "锈穿 / 检测不合格 / 丢失" else "新买的瓶") },
+                        placeholder = { Text("锈穿 / 检测不合格 / 丢失") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -271,14 +290,135 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     if (fi + ei > 0 && !over) {
-                        val s = if (isScrap) -1 else 1
-                        Repo.stockAdjust(type.id, s * fi, s * ei, kind, note.trim())
+                        Repo.stockAdjust(type.id, -fi, -ei, "报废", note.trim())
                         adjFor = null
                         rev++
                     }
                 }) { Text("保存", color = if (over) Sub else Blue) }
             },
             dismissButton = { TextButton(onClick = { adjFor = null }) { Text("取消") } }
+        )
+    }
+
+    val mk = moveKind
+    if (mk != null) {
+        var type by remember(mk) { mutableStateOf(stock.firstOrNull()?.type) }
+        var qty by remember(mk) { mutableStateOf("") }
+        var amt by remember(mk) { mutableStateOf("") }
+        var note by remember(mk) { mutableStateOf("") }
+        val q = qty.toIntOrNull() ?: 0
+        val a = amt.toDoubleOrNull() ?: 0.0
+        val inStock = mk == "买瓶" || mk == "退瓶"
+        val cur = stock.firstOrNull { it.type.id == type?.id }
+        // 押瓶、卖瓶是把满瓶给出去，最多只能给到现有的满瓶数
+        val short = !inStock && cur != null && q > cur.full
+        val afterFull = when {
+            cur == null -> 0
+            mk == "买瓶" -> cur.full + q
+            mk == "押瓶" || mk == "卖瓶" -> cur.full - q
+            else -> cur.full
+        }
+        val afterEmpty = when {
+            cur == null -> 0
+            mk == "退瓶" -> cur.empty + q
+            else -> cur.empty
+        }
+        AlertDialog(
+            onDismissRequest = { moveKind = null },
+            title = { Text(mk, fontSize = 16.sp) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        when (mk) {
+                            "买瓶" -> "从气站买回满瓶，满瓶库存加上去，钱花出去。"
+                            "退瓶" -> "把空瓶退给气站 / 客户把瓶退回来，空瓶库存加上去，押金退出去。"
+                            "押瓶" -> "客户押钱拿走满瓶，满瓶库存减下去，押金收进来。"
+                            else -> "客户直接买走满瓶，满瓶库存减下去，钱收进来。"
+                        },
+                        fontSize = 11.5.sp,
+                        color = Sub
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // 瓶种
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        stock.forEach { s ->
+                            val on = type?.id == s.type.id
+                            Text(
+                                s.type.name,
+                                fontSize = 12.sp,
+                                color = if (on) Color.White else Ink2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (on) Blue else Color(0xFFF4F6FA))
+                                    .clickable { type = s.type }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = qty,
+                            onValueChange = { s -> qty = s.filter { it.isDigit() }.take(4) },
+                            keyboardOptions = kInt,
+                            label = { Text("数量（只）", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                        OutlinedTextField(
+                            value = amt,
+                            onValueChange = { s -> amt = s.filter { ch -> ch.isDigit() || ch == '.' } },
+                            keyboardOptions = kMoney,
+                            label = { Text(if (inStock) "花了多少（可不填）" else "收了多少（可不填）", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("备注（可不填）", fontSize = 11.sp) },
+                        placeholder = { Text("哪个客户 / 哪个气站") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
+                    )
+                    if (cur != null && q > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "满瓶 ${cur.full} → $afterFull　　空瓶 ${cur.empty} → $afterEmpty",
+                            fontSize = 11.5.sp,
+                            color = if (short) Danger else Ink2
+                        )
+                    }
+                    if (short) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("满瓶不够给，先核对一下数量。", fontSize = 11.5.sp, color = Danger)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = type
+                    if (t != null && q > 0 && !short) {
+                        val (fullD, emptyD) = when (mk) {
+                            "买瓶" -> q to 0
+                            "退瓶" -> 0 to q
+                            else -> -q to 0
+                        }
+                        Repo.stockAdjust(t.id, fullD, emptyD, mk, note.trim(), a)
+                        moveKind = null
+                        rev++
+                    }
+                }) { Text("保存", color = if (short || q <= 0) Sub else Blue) }
+            },
+            dismissButton = { TextButton(onClick = { moveKind = null }) { Text("取消") } }
         )
     }
 
@@ -327,5 +467,26 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { openingFor = null }) { Text("取消") } }
         )
+    }
+}
+
+/** 瓶进出那四个小按钮：浅底彩字，一行四个等宽 */
+@Composable
+private fun MoveButton(
+    text: String,
+    fg: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg)
     }
 }

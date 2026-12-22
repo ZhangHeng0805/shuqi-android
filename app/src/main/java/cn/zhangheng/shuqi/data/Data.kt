@@ -135,7 +135,7 @@ data class StockLine(
     val atCustomer: Int
 )
 
-/** 库存变动：新增 / 报废 */
+/** 库存变动：买瓶 / 退瓶 / 押瓶 / 卖瓶 / 报废 */
 data class StockAdj(
     val id: Long,
     val ts: Long,
@@ -143,8 +143,40 @@ data class StockAdj(
     val fullDelta: Int,
     val emptyDelta: Int,
     val kind: String,
-    val note: String
+    val note: String,
+    /** 这一笔的钱（正数）；买瓶、退瓶是花出去，押瓶、卖瓶是收进来。老记录是 0 */
+    val amount: Double = 0.0
 )
+
+/**
+ * 一段时间里的瓶进出：买瓶 / 退瓶 加库存，押瓶 / 卖瓶 减库存。
+ * 数量都是正数，钱也都是正数，方向看是哪一类。
+ */
+data class BottleFlow(
+    val buyQty: Int = 0,
+    val buyAmount: Double = 0.0,
+    val backQty: Int = 0,
+    val backAmount: Double = 0.0,
+    val depositQty: Int = 0,
+    val depositAmount: Double = 0.0,
+    val sellQty: Int = 0,
+    val sellAmount: Double = 0.0
+) {
+    /** 买瓶 + 退瓶 花出去的钱 */
+    val payOut: Double get() = buyAmount + backAmount
+
+    /** 押瓶 + 卖瓶 收回来的钱 */
+    val takeIn: Double get() = depositAmount + sellAmount
+
+    /** 这段时间瓶进出的净额，正数=钱进来了 */
+    val net: Double get() = takeIn - payOut
+
+    val qtyIn: Int get() = buyQty + backQty
+    val qtyOut: Int get() = depositQty + sellQty
+
+    val isEmpty: Boolean
+        get() = buyQty == 0 && backQty == 0 && depositQty == 0 && sellQty == 0
+}
 
 /** 某一天收工时的库存瓶数，历史翻看用 */
 data class StockDay(
@@ -189,7 +221,9 @@ data class DayReport(
     /** 这段时间拉回气站的满瓶合计 */
     val fillInQty: Int = 0,
     /** 这段时间拉去气站的空瓶合计 */
-    val fillOutQty: Int = 0
+    val fillOutQty: Int = 0,
+    /** 这段时间的瓶进出（买 / 退 / 押 / 卖），连同金额 */
+    val bottleFlow: BottleFlow = BottleFlow()
 ) {
     val repayTotal: Double get() = repayCash + repayWechat + repayAlipay
 }
@@ -276,7 +310,7 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 9) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -440,7 +474,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 9) {
                 full_delta INTEGER NOT NULL DEFAULT 0,
                 empty_delta INTEGER NOT NULL DEFAULT 0,
                 kind TEXT NOT NULL DEFAULT '',
-                note TEXT NOT NULL DEFAULT '')"""
+                note TEXT NOT NULL DEFAULT '',
+                amount REAL NOT NULL DEFAULT 0)"""
         )
 
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('大瓶',15,95,68,0)")
@@ -493,6 +528,10 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 9) {
         }
         // v9：开单可以另收几笔（装管阀、上楼费），单独一张表，一单能挂多条
         if (oldVersion < 9) db.execSQL(BILL_EXTRA_SQL)
+        // v10：库存变动要记钱。买瓶、退瓶是花出去，押瓶、卖瓶是收回来
+        if (oldVersion < 10) {
+            db.execSQL("ALTER TABLE stock_adj ADD COLUMN amount REAL NOT NULL DEFAULT 0")
+        }
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */

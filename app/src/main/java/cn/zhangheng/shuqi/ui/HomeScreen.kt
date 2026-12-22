@@ -318,6 +318,44 @@ fun HomeScreen(
                         SmallKV("欠气站", "¥${money2(rep.fillCredit)}", if (rep.fillCredit > 0) Warn else InkDark)
                     }
                 }
+
+                // 今天的瓶进出：买/退 加库存花钱，押/卖 减库存收钱
+                val flow = rep.bottleFlow
+                if (!flow.isEmpty) {
+                    Spacer(Modifier.height(10.dp))
+                    Divider()
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("瓶进出", fontSize = 11.5.sp, color = Sub)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "净 ${if (flow.net >= 0) "+" else "−"}¥${money2(kotlin.math.abs(flow.net))}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = when {
+                                flow.net > 0.001 -> Ok
+                                flow.net < -0.001 -> Warn
+                                else -> Sub
+                            },
+                            style = TNUM
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        buildString {
+                            if (flow.buyQty > 0) append("买 ${flow.buyQty} · ¥${money(flow.buyAmount)}　")
+                            if (flow.backQty > 0) append("退 ${flow.backQty} · ¥${money(flow.backAmount)}　")
+                            if (flow.depositQty > 0) append("押 ${flow.depositQty} · ¥${money(flow.depositAmount)}　")
+                            if (flow.sellQty > 0) append("卖 ${flow.sellQty} · ¥${money(flow.sellAmount)}")
+                        }.trim(),
+                        fontSize = 11.sp,
+                        color = Ink2,
+                        lineHeight = 16.sp,
+                        style = TNUM
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text("瓶的钱不算在实收里，单独记这一行", fontSize = 10.sp, color = Sub)
+                }
             }
 
             // 收款构成：今天钱从哪个口子进来的（7 天趋势图挪到报表页了）

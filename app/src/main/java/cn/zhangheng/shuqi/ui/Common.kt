@@ -140,6 +140,14 @@ fun dayTime(ts: Long): String {
 
 fun todayLabel(): String = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
 
+/** 今天 0 点的时间戳 */
+fun todayStart(): Long = java.util.Calendar.getInstance().apply {
+    set(java.util.Calendar.HOUR_OF_DAY, 0)
+    set(java.util.Calendar.MINUTE, 0)
+    set(java.util.Calendar.SECOND, 0)
+    set(java.util.Calendar.MILLISECOND, 0)
+}.timeInMillis
+
 /** 列表右上角那种短日期：今天/昨天直接说，往前报月日，跨年才带年份 */
 fun dayShort(ts: Long): String {
     if (ts <= 0L) return ""

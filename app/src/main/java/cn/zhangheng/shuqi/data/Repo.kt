@@ -350,8 +350,19 @@ object Repo {
         invalidate()
     }
 
-    /** 库存调整：新增（买了新瓶）或报废（锈穿、不合格、丢失），delta 带正负。 */
-    fun stockAdjust(typeId: Long, fullDelta: Int, emptyDelta: Int, kind: String, note: String = "") {
+    /**
+     * 库存调整。
+     * @param kind 买瓶 / 退瓶 / 押瓶 / 卖瓶 / 报废 / 新增（老记录）
+     * @param amount 这一笔的钱，正数。买瓶退瓶是花出去，押瓶卖瓶是收进来，方向看 kind
+     */
+    fun stockAdjust(
+        typeId: Long,
+        fullDelta: Int,
+        emptyDelta: Int,
+        kind: String,
+        note: String = "",
+        amount: Double = 0.0
+    ) {
         val db = w()
         db.beginTransaction()
         try {
@@ -363,6 +374,7 @@ object Repo {
                 put("empty_delta", emptyDelta)
                 put("kind", kind)
                 put("note", note)
+                put("amount", amount)
             })
             rebuildDay(db, now)
             db.setTransactionSuccessful()
@@ -375,7 +387,7 @@ object Repo {
     fun stockAdjusts(limit: Int = 20): List<StockAdj> {
         val out = mutableListOf<StockAdj>()
         r().rawQuery(
-            """SELECT a.id,a.ts,t.name,a.full_delta,a.empty_delta,a.kind,a.note
+            """SELECT a.id,a.ts,t.name,a.full_delta,a.empty_delta,a.kind,a.note,a.amount
                FROM stock_adj a JOIN bottle_type t ON t.id=a.type_id
                ORDER BY a.ts DESC, a.id DESC LIMIT $limit""",
             null
@@ -383,11 +395,47 @@ object Repo {
             while (c.moveToNext()) {
                 out += StockAdj(
                     c.lng("id"), c.lng("ts"), c.str("name"),
-                    c.int("full_delta"), c.int("empty_delta"), c.str("kind"), c.str("note")
+                    c.int("full_delta"), c.int("empty_delta"), c.str("kind"), c.str("note"),
+                    c.dbl("amount")
                 )
             }
         }
         return out
+    }
+
+    /**
+     * 一段时间里的瓶进出汇总：买瓶 / 退瓶 加库存，押瓶 / 卖瓶 减库存。
+     * 只查 stock_adj（有 idx_adj_ts，一天通常几条），不进 daily_stat：
+     * 金额是按 kind 区分方向的，塞进每日汇总还得再加四列，不值当。
+     */
+    fun bottleFlow(from: Long, to: Long): BottleFlow = memo("flow|$from|$to") {
+        var buyQ = 0
+        var buyA = 0.0
+        var backQ = 0
+        var backA = 0.0
+        var depQ = 0
+        var depA = 0.0
+        var sellQ = 0
+        var sellA = 0.0
+        r().rawQuery(
+            """SELECT kind,SUM(full_delta),SUM(empty_delta),SUM(amount)
+               FROM stock_adj WHERE ts>=? AND ts<? GROUP BY kind""",
+            arrayOf(from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val kind = c.getString(0)
+                val full = c.getInt(1)
+                val empty = c.getInt(2)
+                val amt = c.getDouble(3)
+                when (kind) {
+                    "买瓶" -> { buyQ += full; buyA += amt }
+                    "退瓶" -> { backQ += empty; backA += amt }
+                    "押瓶" -> { depQ += -full; depA += amt }
+                    "卖瓶" -> { sellQ += -full; sellA += amt }
+                }
+            }
+        }
+        BottleFlow(buyQ, buyA, backQ, backA, depQ, depA, sellQ, sellA)
     }
 
     fun deleteStockAdj(id: Long) {
@@ -1436,7 +1484,8 @@ object Repo {
             debtCount = debtCount,
             soldMix = soldMixParts.joinToString(" · "),
             fillInQty = fillIn,
-            fillOutQty = fillOut
+            fillOutQty = fillOut,
+            bottleFlow = bottleFlow(from, to)
         )
     }
 
