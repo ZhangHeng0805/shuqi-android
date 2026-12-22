@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.BillExtra
 import cn.zhangheng.shuqi.data.BillLine
 import cn.zhangheng.shuqi.data.BottleType
 import cn.zhangheng.shuqi.data.Repo
@@ -85,14 +87,23 @@ fun BillScreen(
     var alipay by remember { mutableStateOf(dg(old?.alipay ?: 0.0)) }
     var note by remember { mutableStateOf(old?.note ?: "") }
 
+    // 额外收费：装管阀、上楼费这类，名称自己写，一单可以挂好几条
+    val extras = remember {
+        mutableStateListOf<Pair<String, String>>().apply {
+            old?.extras?.forEach { add(it.name to money2(it.amount)) }
+        }
+    }
+
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.sellPrice
 
-    val total = types.sumOf { t -> qty[t.id]?.let { it * p(t) } ?: 0.0 }
+    val gasTotal = types.sumOf { t -> qty[t.id]?.let { it * p(t) } ?: 0.0 }
+    val extraTotal = extras.sumOf { it.second.toDoubleOrNull() ?: 0.0 }
+    val total = gasTotal + extraTotal
     val paid = (cash.toDoubleOrNull() ?: 0.0) + (wechat.toDoubleOrNull() ?: 0.0) +
         (alipay.toDoubleOrNull() ?: 0.0)
     val credit = (total - paid).coerceAtLeast(0.0)
 
-    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note)
+    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras)
     val origSig = remember { sig() }
     var askExit by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
@@ -187,11 +198,68 @@ fun BillScreen(
                 }
             }
 
+            // 额外收费：气费之外另收的钱（装管阀、上楼、换配件），算进这一单的总额
+            CardBox {
+                SectionTitle("额外收费", "＋加一项") { extras.add("" to "") }
+                if (extras.isEmpty()) {
+                    Hint(
+                        "装管阀、上楼费、换配件这类另收的钱记在这里，和气费一起算进这一单。不收就不管它。",
+                        Ink2,
+                        Color(0xFFF4F6FA)
+                    )
+                } else {
+                    extras.forEachIndexed { i, item ->
+                        if (i > 0) Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = item.first,
+                                onValueChange = { extras[i] = it to extras[i].second },
+                                placeholder = { Text("装管阀", fontSize = 11.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedTextField(
+                                value = item.second,
+                                onValueChange = { s ->
+                                    extras[i] = extras[i].first to
+                                        s.filter { ch -> ch.isDigit() || ch == '.' }
+                                },
+                                keyboardOptions = kMoney,
+                                prefix = { Text("¥", fontSize = 13.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.width(104.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "✕",
+                                fontSize = 12.sp,
+                                color = Sub,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { extras.removeAt(i) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             CardBox {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     KV("合计", "¥${money2(total)}", Blue)
                     KV("已收", "¥${money2(paid)}", Ok)
                     KV("挂账", "¥${money2(credit)}", if (credit > 0) Warn else InkDark)
+                }
+                if (extraTotal > 0.001) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "气费 ¥${money2(gasTotal)} + 额外 ¥${money2(extraTotal)}",
+                        fontSize = 10.5.sp,
+                        color = Sub
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,7 +330,11 @@ fun BillScreen(
                         val q = qty[t.id] ?: 0
                         if (q > 0) BillLine(t.id, q, p(t)) else null
                     }
-                    if (lines.isEmpty()) return@Button
+                    // 金额没填或填 0 的额外项不落库，名字空着就给个通用名
+                    val ex = extras
+                        .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
+                        .filter { it.amount > 0 }
+                    if (lines.isEmpty() && ex.isEmpty()) return@Button
                     if (isEdit && billId != null) {
                         Repo.updateBill(
                             billId, lines,
@@ -270,7 +342,8 @@ fun BillScreen(
                             wechat.toDoubleOrNull() ?: 0.0,
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
-                            note.trim()
+                            note.trim(),
+                            ex
                         )
                     } else {
                         Repo.saveBill(
@@ -279,7 +352,8 @@ fun BillScreen(
                             wechat.toDoubleOrNull() ?: 0.0,
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
-                            note.trim()
+                            note.trim(),
+                            ex
                         )
                     }
                     onSaved()
@@ -322,12 +396,14 @@ private fun billSig(
     cash: String,
     wechat: String,
     alipay: String,
-    note: String
+    note: String,
+    extras: List<Pair<String, String>>
 ): String {
     val body = types.joinToString(";") { t ->
         "${t.id}:${qty[t.id] ?: 0}:${price[t.id] ?: ""}:${ret[t.id] ?: 0}"
     }
-    return "$body|$cash|$wechat|$alipay|$note"
+    val ex = extras.joinToString(";") { "${it.first}:${it.second}" }
+    return "$body|$cash|$wechat|$alipay|$note|$ex"
 }
 
 @Composable

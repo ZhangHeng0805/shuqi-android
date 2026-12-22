@@ -3,6 +3,7 @@ package cn.zhangheng.shuqi.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -600,9 +601,11 @@ object Repo {
         wechat: Double,
         alipay: Double,
         returns: Map<Long, Int>,
-        note: String
+        note: String,
+        extras: List<BillExtra> = emptyList()
     ): Long {
-        val total = lines.sumOf { it.amount }
+        // 额外收费（装管阀这类）也计入这一单的总额，挂账、收款都按总额算
+        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
         val paid = cash + wechat + alipay
         val credit = (total - paid).coerceAtLeast(0.0)
         val db = w()
@@ -629,6 +632,7 @@ object Repo {
                 }
                 db.insert("bill_item", null, cv)
             }
+            insertExtras(db, billId, extras)
             returns.filter { it.value > 0 }.forEach { (typeId, qty) ->
                 val cv = ContentValues().apply {
                     put("customer_id", customerId)
@@ -680,7 +684,26 @@ object Repo {
         ).use { c ->
             while (c.moveToNext()) ret[c.lng("type_id")] = c.int("q")
         }
-        return h.copy(lines = lines, returns = ret)
+        val extras = mutableListOf<BillExtra>()
+        db.rawQuery(
+            "SELECT name,amount FROM bill_extra WHERE bill_id=? ORDER BY sort,id",
+            arrayOf(id.toString())
+        ).use { c ->
+            while (c.moveToNext()) extras += BillExtra(c.str("name"), c.dbl("amount"))
+        }
+        return h.copy(lines = lines, returns = ret, extras = extras)
+    }
+
+    /** 把一单的额外收费写进去；改单时先整批删再整批写 */
+    private fun insertExtras(db: SQLiteDatabase, billId: Long, extras: List<BillExtra>) {
+        extras.filter { it.amount > 0 }.forEachIndexed { i, e ->
+            db.insert("bill_extra", null, ContentValues().apply {
+                put("bill_id", billId)
+                put("name", e.name)
+                put("amount", e.amount)
+                put("sort", i)
+            })
+        }
     }
 
     fun updateBill(
@@ -690,10 +713,11 @@ object Repo {
         wechat: Double,
         alipay: Double,
         returns: Map<Long, Int>,
-        note: String
+        note: String,
+        extras: List<BillExtra> = emptyList()
     ) {
         val old = bill(id) ?: return
-        val total = lines.sumOf { it.amount }
+        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
         val paid = cash + wechat + alipay
         val credit = (total - paid).coerceAtLeast(0.0)
         val db = w()
@@ -710,6 +734,8 @@ object Repo {
             db.update("bill", cv, "id=?", arrayOf(id.toString()))
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
             db.delete("empty_return", "bill_id=?", arrayOf(id.toString()))
+            db.delete("bill_extra", "bill_id=?", arrayOf(id.toString()))
+            insertExtras(db, id, extras)
             lines.filter { it.qty > 0 }.forEach { line ->
                 val itemCv = ContentValues().apply {
                     put("bill_id", id)
@@ -753,6 +779,7 @@ object Repo {
             }
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
             db.delete("empty_return", "bill_id=?", arrayOf(id.toString()))
+            db.delete("bill_extra", "bill_id=?", arrayOf(id.toString()))
             // 这一单收过的钱不删，只是不再挂在单上，变成冲总欠款
             db.update(
                 "repay",
@@ -811,6 +838,7 @@ object Repo {
             billIds.forEach { bid ->
                 db.delete("bill_item", "bill_id=?", arrayOf(bid))
                 db.delete("empty_return", "bill_id=?", arrayOf(bid))
+                db.delete("bill_extra", "bill_id=?", arrayOf(bid))
             }
             db.delete("bill", "customer_id=?", arrayOf(customerId.toString()))
             db.delete("empty_return", "customer_id=?", arrayOf(customerId.toString()))
@@ -837,7 +865,8 @@ object Repo {
                  FROM bill_item i JOIN bottle_type t ON t.id=i.type_id
                  WHERE i.bill_id=b.id) AS s,
               (SELECT COALESCE(SUM(qty),0) FROM bill_item WHERE bill_id=b.id) AS qty,
-              (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE bill_id=b.id) AS ret
+              (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE bill_id=b.id) AS ret,
+              COALESCE((SELECT SUM(x.amount) FROM bill_extra x WHERE x.bill_id=b.id),0) AS examt
             FROM bill b JOIN customer c ON c.id=b.customer_id
             $where
             ORDER BY b.ts DESC LIMIT $limit
@@ -848,7 +877,8 @@ object Repo {
                 out += BillRow(
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
-                    c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote")
+                    c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
+                    c.dbl("examt")
                 )
             }
         }

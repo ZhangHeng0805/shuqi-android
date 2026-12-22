@@ -659,7 +659,12 @@ fun ReportScreen(
                                         .clickable { onNav(Route.Detail(b.customerId)) }
                                         .padding(vertical = 1.dp, horizontal = 2.dp)
                                 )
-                                Text("${dateTime(b.ts)}　${b.summary}", fontSize = 11.sp, color = Sub)
+                                Text(
+                                    "${dateTime(b.ts)}　${b.summary}" +
+                                        (if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else ""),
+                                    fontSize = 11.sp,
+                                    color = Sub
+                                )
                                 if (b.note.isNotBlank()) {
                                     Text(b.note, fontSize = 10.5.sp, color = Ink2)
                                 }

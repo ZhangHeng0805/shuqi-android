@@ -315,7 +315,8 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                             Column(Modifier.weight(1f)) {
                                 Text(b.customerName, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${dayTime(b.ts)}　${b.summary}",
+                                    "${dayTime(b.ts)}　${b.summary}" +
+                                        (if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else ""),
                                     fontSize = 11.5.sp,
                                     color = Sub
                                 )

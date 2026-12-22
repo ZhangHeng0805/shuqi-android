@@ -270,6 +270,19 @@ object Backup {
                     }
                     o.put("items", items)
                     o.put("empties", empties)
+                    // 额外收费（装管阀这类）也要带走，不然对面导入后总额对不上
+                    val extras = JSONArray()
+                    db.rawQuery(
+                        "SELECT name,amount FROM bill_extra WHERE bill_id=? ORDER BY sort,id",
+                        arrayOf(billId.toString())
+                    ).use { x ->
+                        while (x.moveToNext()) {
+                            extras.put(
+                                JSONObject().put("name", x.getString(0)).put("amount", x.getDouble(1))
+                            )
+                        }
+                    }
+                    if (extras.length() > 0) o.put("extras", extras)
                     arr.put(o)
                     tick("正在打包 ${label(BILLS)}")
                 }
@@ -607,6 +620,7 @@ object Backup {
                 if (scope.contains(BILLS) && replaceTypes.contains(BILLS)) {
                     db.delete("bill_item", null, null)
                     db.delete("empty_return", null, null)
+                    db.delete("bill_extra", null, null)
                     db.delete("bill", null, null)
                 }
                 if (scope.contains(REPAYS) && replaceTypes.contains(REPAYS)) db.delete("repay", null, null)
@@ -618,6 +632,7 @@ object Backup {
                     if (!(scope.contains(BILLS) && replaceTypes.contains(BILLS))) {
                         db.delete("bill_item", null, null)
                         db.delete("empty_return", null, null)
+                        db.delete("bill_extra", null, null)
                         db.delete("bill", null, null)
                     }
                     if (!(scope.contains(REPAYS) && replaceTypes.contains(REPAYS))) {
@@ -818,6 +833,15 @@ object Backup {
                             val it0 = items.getJSONObject(k)
                             total += it0.optInt("qty") * it0.optDouble("price", 0.0)
                         }
+                        // 额外收费也要算进总额，否则两边总额对不上
+                        val extrasArr = o.optJSONArray("extras")
+                        var extraSum = 0.0
+                        if (extrasArr != null) {
+                            for (k in 0 until extrasArr.length()) {
+                                extraSum += extrasArr.getJSONObject(k).optDouble("amount", 0.0)
+                            }
+                        }
+                        total += extraSum
                         if (total <= 0.0) total = o.optDouble("total", 0.0)
                         val billCv = ContentValues().apply {
                             put("customer_id", cid)
@@ -860,6 +884,19 @@ object Backup {
                                     put("qty", qty)
                                     put("ts", ts)
                                     put("bill_id", billId)
+                                })
+                            }
+                        }
+                        if (extrasArr != null) {
+                            for (k in 0 until extrasArr.length()) {
+                                val xo = extrasArr.getJSONObject(k)
+                                val amt = xo.optDouble("amount", 0.0)
+                                if (amt <= 0.0) continue
+                                db.insert("bill_extra", null, ContentValues().apply {
+                                    put("bill_id", billId)
+                                    put("name", xo.optString("name", "额外收费"))
+                                    put("amount", amt)
+                                    put("sort", k)
                                 })
                             }
                         }

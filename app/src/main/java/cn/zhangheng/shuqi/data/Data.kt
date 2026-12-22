@@ -55,6 +55,9 @@ data class BillLine(val typeId: Long, val qty: Int, val price: Double) {
     val amount: Double get() = qty * price
 }
 
+/** 开单时另收的一笔，比如装管阀、上楼费、换减压阀，名称自己写、金额自己填 */
+data class BillExtra(val name: String, val amount: Double)
+
 data class BillRow(
     val id: Long,
     val customerId: Long,
@@ -71,7 +74,9 @@ data class BillRow(
     /** 这一单的空瓶已经收回几只（含按时间补到这张单上的） */
     val retQty: Int = 0,
     /** 开单时随手写的备注，比如「6 楼没电梯」「下次带个转接头」 */
-    val note: String = ""
+    val note: String = "",
+    /** 这一单的额外收费（装管阀、上楼费这类）合计 */
+    val extra: Double = 0.0
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
@@ -115,7 +120,9 @@ data class BillDetail(
     val wechat: Double,
     val alipay: Double,
     val lines: List<BillLine>,
-    val returns: Map<Long, Int>
+    val returns: Map<Long, Int>,
+    /** 另收的那几笔（装管阀之类），没有就是空表 */
+    val extras: List<BillExtra> = emptyList()
 )
 
 data class StockLine(
@@ -266,7 +273,7 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 8) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 9) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -377,6 +384,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 8) {
                 qty INTEGER NOT NULL,
                 unit_price REAL NOT NULL)"""
         )
+        db.execSQL(BILL_EXTRA_SQL)
         db.execSQL(
             """CREATE TABLE empty_return(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -480,6 +488,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 8) {
             // 老库补齐：按现有数据整份重建一次（几万条也就几十毫秒）
             Repo.rebuildStatsOn(db)
         }
+        // v9：开单可以另收几笔（装管阀、上楼费），单独一张表，一单能挂多条
+        if (oldVersion < 9) db.execSQL(BILL_EXTRA_SQL)
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */
@@ -572,5 +582,14 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 8) {
         /** 本进程里修复坏库的时间；0 表示没修过。首页据此提示用户去备份页恢复快照 */
         var repairedAt: Long = 0L
             private set
+
+        /** 开单的额外收费：名称自己写，一单能挂多条 */
+        internal const val BILL_EXTRA_SQL =
+            """CREATE TABLE IF NOT EXISTS bill_extra(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bill_id INTEGER NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                amount REAL NOT NULL DEFAULT 0,
+                sort INTEGER NOT NULL DEFAULT 0)"""
     }
 }

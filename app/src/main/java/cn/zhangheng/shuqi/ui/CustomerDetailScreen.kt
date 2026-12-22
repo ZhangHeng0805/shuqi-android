@@ -422,6 +422,9 @@ fun CustomerDetailScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(dateTime(b.ts), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Text(b.summary.ifBlank { "—" }, fontSize = 11.5.sp, color = Sub)
+                                    if (b.extra > 0.001) {
+                                        Text("另收 ¥${money2(b.extra)}（管阀、配件这类）", fontSize = 10.5.sp, color = Violet)
+                                    }
                                     if (b.note.isNotBlank()) {
                                         Text(b.note, fontSize = 11.sp, color = Ink2)
                                     }
