@@ -319,6 +319,15 @@ object Repo {
         return null
     }
 
+    /** 只要客户户数时用它：别为了一个数字去跑整张带欠款汇总的客户列表 */
+    fun customerCount(): Int = try {
+        r().rawQuery("SELECT COUNT(*) FROM customer", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    } catch (e: Exception) {
+        0
+    }
+
     fun customer(id: Long): CustomerDetail? {
         var name = ""
         var note = ""

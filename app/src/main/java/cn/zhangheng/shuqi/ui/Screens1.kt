@@ -81,9 +81,11 @@ class CustomersUi {
 
 @Composable
 fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
-    val rep = remember { Repo.report() }
-    val stock = remember { Repo.stock() }
-    val recent = remember { Repo.bills(null, 3) }
+    val rep = remember(DataRev.v) { Repo.report() }
+    val stock = remember(DataRev.v) { Repo.stock() }
+    val recent = remember(DataRev.v) { Repo.bills(null, 3) }
+    // 客户数只要一个数字，别再跑一遍整张客户列表的重查询（以前这里每帧都在查库）
+    val custCount = remember(DataRev.v) { Repo.customerCount() }
     val ctx = LocalContext.current
     var stockDetail by remember { mutableStateOf(false) }
 
@@ -151,7 +153,7 @@ fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
                     onNav(Route.Fill)
                 }
                 QuickBtn(
-                    "户", "客户", "${Repo.customers("").size} 户", Ok, OkSoft, Modifier.weight(1f)
+                    "户", "客户", "${custCount} 户", Ok, OkSoft, Modifier.weight(1f)
                 ) { onNav(Route.Customers) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -490,7 +492,15 @@ fun CustomersScreen(
     var q by ui.q
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
-    val list = remember(q, rev) { Repo.customers(q) }
+    // 打字时只更新输入框，停手 150ms 才真正查库：
+    // 客户搜索要为每户算欠款和欠瓶（4 个关联子查询），一个字查一次就是一路掉帧
+    var appliedQ by remember { mutableStateOf(q) }
+    LaunchedEffect(q) {
+        if (q == appliedQ) return@LaunchedEffect
+        kotlinx.coroutines.delay(150)
+        appliedQ = q
+    }
+    val list = remember(appliedQ, rev, DataRev.v) { Repo.customers(appliedQ) }
     var delCustomer by remember { mutableStateOf<Long?>(null) }
 
     // 未结算的钉在最前面，其余按首字母分段
@@ -1159,8 +1169,8 @@ fun CustomerDetailScreen(
 ) {
     val ctx = LocalContext.current
     var rev by remember { mutableStateOf(0) }
-    val c = remember(rev) { Repo.customer(customerId) }
-    val bills = remember(rev) { Repo.bills(customerId, 200) }
+    val c = remember(rev, DataRev.v) { Repo.customer(customerId) }
+    val bills = remember(rev, DataRev.v) { Repo.bills(customerId, 200) }
     var repay by remember { mutableStateOf(false) }
     var delBill by remember { mutableStateOf<Long?>(null) }
     var delPay by remember { mutableStateOf<Long?>(null) }
@@ -1199,10 +1209,10 @@ fun CustomerDetailScreen(
             // 换标签回到顶部，别停在上一类记录的中间
             LaunchedEffect(detTab) { if (detailScroll.value > 400) detailScroll.animateScrollTo(0) }
             // 总消费 / 总用气：一眼看出这个客户分量
-            val st = remember(rev) { Repo.custStats(customerId) }
-            val types = remember { Repo.types() }
-            val bottles = remember(rev) { Repo.customerBottles(customerId) }
-            val qtyByType = remember(rev) { Repo.customerQtyByType(customerId) }
+            val st = remember(rev, DataRev.v) { Repo.custStats(customerId) }
+            val types = remember(DataRev.v) { Repo.types() }
+            val bottles = remember(rev, DataRev.v) { Repo.customerBottles(customerId) }
+            val qtyByType = remember(rev, DataRev.v) { Repo.customerQtyByType(customerId) }
             CardBox {
                 SectionTitle(
                     "用气情况",
@@ -1384,8 +1394,8 @@ fun CustomerDetailScreen(
             }
 
             // ---- 三类记录：开单 / 收款 / 退瓶，标签并列 + 日期检索 ----
-            val paysAll = remember(rev) { Repo.repays(customerId, 200) }
-            val retsAll = remember(rev) { Repo.emptyReturns(customerId, 200) }
+            val paysAll = remember(rev, DataRev.v) { Repo.repays(customerId, 200) }
+            val retsAll = remember(rev, DataRev.v) { Repo.emptyReturns(customerId, 200) }
             val todayStart = remember {
                 java.util.Calendar.getInstance().apply {
                     set(java.util.Calendar.HOUR_OF_DAY, 0)
@@ -1601,8 +1611,8 @@ fun CustomerDetailScreen(
 
     if (takeBack) {
         // 默认把客户手上欠的瓶全部当成这次收回来，多了少了再手改
-        val owe = remember { Repo.customerBottles(customerId) }
-        val allTypes = remember { Repo.types() }
+        val owe = remember(DataRev.v) { Repo.customerBottles(customerId) }
+        val allTypes = remember(DataRev.v) { Repo.types() }
         val got = remember {
             mutableStateMapOf<Long, Int>().apply {
                 owe.forEach { (k, v) -> if (v > 0) put(k, v) }
@@ -1682,7 +1692,7 @@ fun CustomerDetailScreen(
     }
 
     if (repay) {
-        val open = remember { Repo.openBills(customerId) }
+        val open = remember(DataRev.v) { Repo.openBills(customerId) }
         var pick by remember { mutableStateOf<Long?>(null) }
         var amount by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }

@@ -36,6 +36,14 @@ object Loc {
         }
     }
 
+    /** 手上已知的最后一个位置（GCJ02），不管多旧。地图页先用它把镜头挪过去，别让人干等。 */
+    fun lastKnown(ctx: Context): Pair<Double, Double>? {
+        if (!hasPermission(ctx)) return null
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val l = bestLastKnown(lm) ?: return null
+        return Coord.wgsToGcj(l.latitude, l.longitude)
+    }
+
     /**
      * 取当前定位。为了快：
      * 1. 3 分钟内的已知位置立刻回调，不等卫星（同时后台再精修一次，明显移动了才通过 onUpdate 通知）；
@@ -116,7 +124,7 @@ object Loc {
         try {
             providers(lm).forEach { p ->
                 try {
-                    lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(p, 1_000L, 0f, listener, Looper.getMainLooper())
                 } catch (e: SecurityException) {
                 } catch (e: Exception) {
                 }
@@ -159,7 +167,7 @@ object Loc {
         try {
             providers(lm).forEach { p ->
                 try {
-                    lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper())
+                    lm.requestLocationUpdates(p, 1_000L, 0f, listener, Looper.getMainLooper())
                 } catch (e: Exception) {
                 }
             }

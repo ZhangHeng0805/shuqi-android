@@ -94,12 +94,12 @@ private fun MiniMoney(label: String, value: Double, color: Color) {
 @Composable
 fun CashScreen(onBack: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
-    val today = remember { Repo.todayStart() }
+    val today = remember(DataRev.v) { Repo.todayStart() }
     // 日结默认记今天，补账时可以改到别的日子
     var selDay by remember { mutableStateOf(today) }
-    val selRec = remember(rev, selDay) { Repo.cashDay(selDay) }
-    val days = remember(rev) { Repo.cashDays(200) }
-    val outs = remember(rev) { Repo.cashOuts(500) }
+    val selRec = remember(rev, DataRev.v, selDay) { Repo.cashDay(selDay) }
+    val days = remember(rev, DataRev.v) { Repo.cashDays(200) }
+    val outs = remember(rev, DataRev.v) { Repo.cashOuts(500) }
 
     // 明细的日期检索，跟报表同一套 chips
     var dateFilter by remember { mutableStateOf("全部时间") }
@@ -116,7 +116,7 @@ fun CashScreen(onBack: () -> Unit) {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
     }
-    val monthOut = remember(rev) { Repo.cashOutSum(monthStart) }
+    val monthOut = remember(rev, DataRev.v) { Repo.cashOutSum(monthStart) }
     val monthOutCount = outs.count { it.ts >= monthStart }
     val lastCash = days.firstOrNull()
 

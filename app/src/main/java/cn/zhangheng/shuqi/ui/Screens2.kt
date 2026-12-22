@@ -57,7 +57,7 @@ fun BillScreen(
     onSaved: () -> Unit,
     onBack: () -> Unit
 ) {
-    val c = remember { Repo.customer(customerId) }
+    val c = remember(DataRev.v) { Repo.customer(customerId) }
     val old = remember { billId?.let { Repo.bill(it) } }
     val isEdit = old != null
     // 改单时把这一单用过的瓶种也带上，免得瓶种停用后这一行被悄悄丢掉
@@ -66,7 +66,7 @@ fun BillScreen(
         val used = old?.lines?.map { it.typeId }?.toSet() ?: emptySet()
         all.filter { it.active || it.id in used }
     }
-    val custBottles = remember { Repo.customerBottles(customerId) }
+    val custBottles = remember(DataRev.v) { Repo.customerBottles(customerId) }
 
     fun dg(v: Double) = if (v > 0) money(v) else ""
 
@@ -368,14 +368,14 @@ private fun SmallChip(text: String, onClick: () -> Unit) {
 @Composable
 fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
-    val types = remember { Repo.types() }
-    val stock = remember(rev) { Repo.stock().associateBy { it.type.id } }
+    val types = remember(DataRev.v) { Repo.types() }
+    val stock = remember(rev, DataRev.v) { Repo.stock().associateBy { it.type.id } }
     val qtyOut = remember { mutableStateMapOf<Long, Int>() }
     val qtyIn = remember { mutableStateMapOf<Long, Int>() }
     val price = remember { mutableStateMapOf<Long, String>() }
     var station by remember { mutableStateOf("") }
     var paid by remember { mutableStateOf("") }
-    val history = remember(rev) { Repo.fills(20) }
+    val history = remember(rev, DataRev.v) { Repo.fills(20) }
     var delFill by remember { mutableStateOf<Long?>(null) }
 
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.fillPrice
@@ -547,6 +547,14 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
                     }
                     if (items.isEmpty()) return@Button
                     Repo.saveFill(station, items, paidV, "")
+                    // 保存完把这一笔的输入清掉（以前是靠整页重建顺带重置的），
+                    // 不清的话再点一次「保存充气」会重复记一笔
+                    qtyIn.clear()
+                    qtyOut.clear()
+                    price.clear()
+                    station = ""
+                    paid = ""
+                    rev++
                     onSaved()
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -608,7 +616,7 @@ fun FillScreen(onSaved: () -> Unit, onBack: () -> Unit) {
 @Composable
 fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
-    val stock = remember(rev) { Repo.stock() }
+    val stock = remember(rev, DataRev.v) { Repo.stock() }
     var openingFor by remember { mutableStateOf<BottleType?>(null) }
     var adjFor by remember { mutableStateOf<Pair<BottleType, String>?>(null) }
 
@@ -706,7 +714,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                     }
                 }
             }
-            val adjs = remember(rev) { Repo.stockAdjusts(10) }
+            val adjs = remember(rev, DataRev.v) { Repo.stockAdjusts(10) }
             if (adjs.isNotEmpty()) {
                 SectionTitle("库存变动")
                 adjs.forEach { a ->
@@ -922,8 +930,8 @@ fun ReportScreen(
     ui: ReportUi = remember { ReportUi() }
 ) {
     var rev by remember { mutableStateOf(0) }
-    val trend = remember(rev) { Repo.trend(7) }
-    val bills = remember(rev) { Repo.bills(null, 300) }
+    val trend = remember(rev, DataRev.v) { Repo.trend(7) }
+    val bills = remember(rev, DataRev.v) { Repo.bills(null, 300) }
     var billFilter by ui.billFilter
     var dateFilter by ui.dateFilter
     var dayFrom by ui.dayFrom
@@ -945,12 +953,12 @@ fun ReportScreen(
         }.timeInMillis
     }
     val cToday = bills.count { it.ts >= todayStart }
-    val fillsAll = remember(rev) { Repo.fills(300) }
+    val fillsAll = remember(rev, DataRev.v) { Repo.fills(300) }
     val todayFillList = fillsAll.filter { it.ts >= todayStart }
-    val adjAll = remember(rev) { Repo.stockAdjusts(300) }
+    val adjAll = remember(rev, DataRev.v) { Repo.stockAdjusts(300) }
     val todayAdj = adjAll.filter { it.ts >= todayStart }
-    val stockNow = remember(rev) { Repo.stock() }
-    val rankList = remember(rev, rankDays) { Repo.rank(rankDays) }
+    val stockNow = remember(rev, DataRev.v) { Repo.stock() }
+    val rankList = remember(rev, DataRev.v, rankDays) { Repo.rank(rankDays) }
 
     // 先按日期筛一遍，再在结果里分「全部 / 未结清 / 已结清」
     val dateStart = when (dateFilter) {
@@ -975,7 +983,7 @@ fun ReportScreen(
     }
     val dateList = bills.filter { it.ts >= dateStart && it.ts < dateEnd }
     // 充气 / 库存变更 / 概览的卖气充气合计，都吃同一套日期筛选
-    val rep = remember(rev, dateStart, dateEnd) { Repo.report(dateStart, dateEnd) }
+    val rep = remember(rev, DataRev.v, dateStart, dateEnd) { Repo.report(dateStart, dateEnd) }
     val fillList = fillsAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val adjList = adjAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val shown = when (billFilter) {
@@ -1021,7 +1029,7 @@ fun ReportScreen(
         ) {
             // 近 7 天卖气图固定在筛选条件上面，自己就是「最近 7 天」，不跟日期检索走
             if (tab == "概览") {
-                val weekIds = remember(rev, todayStart) {
+                val weekIds = remember(rev, DataRev.v, todayStart) {
                     bills.filter { it.ts >= todayStart - 6 * 86400000L }.map { it.id }
                 }
                 val weekMix = remember(weekIds) { Repo.billQtyMix(weekIds) }
@@ -1206,7 +1214,7 @@ fun ReportScreen(
                 }
             }
             // 每天收工时的瓶数：今天实时，往前按当天的进出倒推，一直推到有记录的第一天
-            val stockDaysAll = remember(rev) { Repo.dailyStock() }
+            val stockDaysAll = remember(rev, DataRev.v) { Repo.dailyStock() }
             val dayRows = stockDaysAll.indices.filter { i ->
                 val d = stockDaysAll[i].dayStart
                 d >= dateStart && d < dateEnd
@@ -1600,7 +1608,7 @@ fun ReportScreen(
 @Composable
 fun TypesScreen(onBack: () -> Unit) {
     var rev by remember { mutableStateOf(0) }
-    val list = remember(rev) { Repo.types(includeInactive = true) }
+    val list = remember(rev, DataRev.v) { Repo.types(includeInactive = true) }
     var editing by remember { mutableStateOf<BottleType?>(null) }
     var creating by remember { mutableStateOf(false) }
 

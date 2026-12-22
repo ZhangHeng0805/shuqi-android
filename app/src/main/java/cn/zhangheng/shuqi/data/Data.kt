@@ -257,7 +257,21 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 6) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 7) {
+
+    init {
+        // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
+        // 还能继续读，不必互相等；也让每次提交的 fsync 少一些
+        setWriteAheadLoggingEnabled(true)
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        try {
+            db.execSQL("PRAGMA synchronous=NORMAL")
+        } catch (e: Exception) {
+        }
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -373,6 +387,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 6) {
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('大瓶',15,95,68,0)")
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('小瓶',5,45,32,1)")
         createCashTables(db)
+        createIndexes(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -405,6 +420,33 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 6) {
                 db.execSQL("ALTER TABLE cash_day ADD COLUMN $col REAL NOT NULL DEFAULT 0")
             }
             db.execSQL("UPDATE cash_day SET cash=amount WHERE cash=0 AND amount<>0")
+        }
+        // v7：补索引。客户列表要给每户算欠款/欠瓶，详情页要按客户翻单据，
+        // 没有索引时每户都是全表扫一遍，客户和单据一多就明显发涩
+        if (oldVersion < 7) createIndexes(db)
+    }
+
+    /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */
+    private fun createIndexes(db: SQLiteDatabase) {
+        listOf(
+            "CREATE INDEX IF NOT EXISTS idx_bill_cust ON bill(customer_id, ts)",
+            "CREATE INDEX IF NOT EXISTS idx_bill_ts ON bill(ts)",
+            "CREATE INDEX IF NOT EXISTS idx_item_bill ON bill_item(bill_id)",
+            "CREATE INDEX IF NOT EXISTS idx_repay_cust ON repay(customer_id, ts)",
+            "CREATE INDEX IF NOT EXISTS idx_repay_bill ON repay(bill_id)",
+            "CREATE INDEX IF NOT EXISTS idx_er_cust ON empty_return(customer_id, ts)",
+            "CREATE INDEX IF NOT EXISTS idx_er_bill ON empty_return(bill_id)",
+            "CREATE INDEX IF NOT EXISTS idx_phone_cust ON customer_phone(customer_id, sort)",
+            "CREATE INDEX IF NOT EXISTS idx_addr_cust ON customer_addr(customer_id, sort)",
+            "CREATE INDEX IF NOT EXISTS idx_fill_ts ON fill(ts)",
+            "CREATE INDEX IF NOT EXISTS idx_fillitem_fill ON fill_item(fill_id)",
+            "CREATE INDEX IF NOT EXISTS idx_adj_ts ON stock_adj(ts)",
+            "CREATE INDEX IF NOT EXISTS idx_cashout_day ON cash_out(day, ts)"
+        ).forEach {
+            try {
+                db.execSQL(it)
+            } catch (e: Exception) {
+            }
         }
     }
 

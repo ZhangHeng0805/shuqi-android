@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +53,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * 全进程的数据版本号。
+ *
+ * 以前每次保存完都靠 App 里 `key(rev, route)` 把整棵界面销毁重建来刷新，
+ * 于是每次保存、每次进来都要把所有 SQL 在主线程重跑一遍、把列表和输入框重新搭一遍，
+ * 点一下就能感觉出停顿。现在改成：谁改了库就把这个数 +1，
+ * 页面把它当查询的 key —— 只重跑查询和受影响的那部分界面，界面本身不销毁。
+ */
+internal object DataRev {
+    var v by mutableIntStateOf(0)
+    fun bump() { v++ }
+}
 
 /** 输入框配套的键盘：金额走小数点键盘，瓶数走纯数字，电话走拨号键盘 */
 val kMoney = KeyboardOptions(keyboardType = KeyboardType.Decimal)

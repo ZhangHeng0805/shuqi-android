@@ -66,7 +66,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
 
     // ---- 主机 ----
     val picked = remember { mutableStateListOf<String>().apply { addAll(Backup.ALL) } }
-    val cnt = remember { Backup.counts() }
+    val cnt = remember(DataRev.v) { Backup.counts() }
     val brief = remember { Backup.brief() }
     var server by remember { mutableStateOf<LanServer?>(null) }
     var hostUrl by remember { mutableStateOf("") }

@@ -64,6 +64,8 @@ fun NavScreen(lat: Double, lng: Double, name: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val mapView = remember { MapHolder.obtain(ctx) }
     val mapHost = remember { FrameLayout(ctx) }
+    // 地图就绪后补一次镜头，见下方 AndroidView.update
+    val cameraPlaced = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     var mode by remember { mutableStateOf("驾车") }
     var start by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -259,15 +261,27 @@ fun NavScreen(lat: Double, lng: Double, name: String, onBack: () -> Unit) {
         markers.clear()
         startMarked = false
         markDest()
+        // 起点先用手上已有的位置：路线规划要联网，早 2 秒发出去就早 2 秒看到结果，
+        // 不用等系统首定位（室外冷启动经常要好几秒）。精修到位了再按更准的点重算一次。
+        Loc.lastKnown(ctx)?.let { (lat0, lng0) ->
+            start = lat0 to lng0
+            markStart(lat0, lng0)
+            calc(lat0, lng0, mode)
+        }
         Loc.current(ctx, onOk = { sLat, sLng ->
+            val moved = start?.let { (a, b) ->
+                kotlin.math.abs(a - sLat) > 1e-4 || kotlin.math.abs(b - sLng) > 1e-4
+            } ?: true
             start = sLat to sLng
             markStart(sLat, sLng)
-            calc(sLat, sLng, mode)
+            if (moved) calc(sLat, sLng, mode)
         }, onFail = { m ->
-            tip = "$m（没有起点，先给你看终点）"
-            mapView.map?.animateCamera(
-                CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15f), 300, null
-            )
+            if (start == null) {
+                tip = "$m（没有起点，先给你看终点）"
+                mapView.map?.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15f), 300, null
+                )
+            }
         }, onUpdate = { sLat, sLng ->
             markStart(sLat, sLng)
             if (start == null) {
@@ -314,6 +328,13 @@ fun NavScreen(lat: Double, lng: Double, name: String, onBack: () -> Unit) {
                 }
                 val amap = mapView.map ?: return@AndroidView
                 amap.mapType = AMap.MAP_TYPE_NORMAL
+                // 地图引擎就绪后补一次镜头：进页面那一刻 getMap() 可能还是 null，
+                // LaunchedEffect 里的移动会落空，画面就会停在上一户或空白
+                if (cameraPlaced.compareAndSet(false, true)) {
+                    amap.moveCamera(
+                        CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15f)
+                    )
+                }
             }
         )
 

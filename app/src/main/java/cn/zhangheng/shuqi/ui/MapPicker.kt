@@ -114,6 +114,8 @@ fun MapPickerScreen(
 
     val mapView: MapView = remember { MapHolder.obtain(ctx) }
     val mapHost = remember { FrameLayout(ctx) }
+    // 地图第一次就绪后补一次镜头，见下方 AndroidView.update
+    val cameraPlaced = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     var keyword by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<PoiItem>>(emptyList()) }
@@ -277,20 +279,31 @@ fun MapPickerScreen(
     LaunchedEffect(Unit) {
         marker = null
         mapView.map?.clear()
-        // 没有传入坐标时，把镜头挪到当前位置（不落点、不改地址）
-        if (initLat == null && Loc.hasPermission(ctx)) {
-            Loc.current(ctx, onOk = { lat, lng ->
-                curLat = lat
-                curLng = lng
-                if (marker == null) {
-                    mapView.map?.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15f), 400, null
-                    )
-                }
-            }, onFail = { }, onUpdate = { lat, lng ->
-                curLat = lat
-                curLng = lng
-            })
+        // 没有传入坐标时，把镜头挪到当前位置（不落点、不改地址）。
+        // 先用手上已有的位置立刻挪过去：等系统给首个定位可能要好几秒，
+        // 这段时间地图会停在上一户的位置、瓦片也要重新加载，看起来就是「地图很慢」。
+        if (initLat == null) {
+            Loc.lastKnown(ctx)?.let { (lat0, lng0) ->
+                curLat = lat0
+                curLng = lng0
+                mapView.map?.moveCamera(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(lat0, lng0), 15f)
+                )
+            }
+            if (Loc.hasPermission(ctx)) {
+                Loc.current(ctx, onOk = { lat, lng ->
+                    curLat = lat
+                    curLng = lng
+                    if (marker == null) {
+                        mapView.map?.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15f), 400, null
+                        )
+                    }
+                }, onFail = { }, onUpdate = { lat, lng ->
+                    curLat = lat
+                    curLng = lng
+                })
+            }
         }
     }
 
@@ -359,6 +372,13 @@ fun MapPickerScreen(
                     }
                     if (initLat != null && initLng != null && marker == null) {
                         centerOn(amap, initLat, initLng)
+                    } else if (initLat == null && cameraPlaced.compareAndSet(false, true)) {
+                        // 地图引擎刚就绪时补一次镜头：LaunchedEffect 里那次可能发生在地图
+                        // 还没 attach、getMap() 还是 null 的时候，那次移动会被丢掉，
+                        // 于是进来先是白屏/别的城市，等好几秒才跳到本地
+                        Loc.lastKnown(ctx)?.let { (la, lb) ->
+                            amap.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(la, lb), 15f))
+                        }
                     }
                 }
             )

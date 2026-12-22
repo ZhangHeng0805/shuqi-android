@@ -64,7 +64,6 @@ fun App() {
     Repo.init(ctx)
 
     val stack = remember { mutableStateListOf<Route>(Route.Home) }
-    var rev by remember { mutableIntStateOf(0) }
     // 报表页的标签和筛选放这一层，退出去再进来还是原来那一页
     val reportUi = remember { ReportUi() }
     // 工作台 / 客户列表的滚动位置也放这一层，点进详情再返回不跳回顶部
@@ -76,7 +75,8 @@ fun App() {
     val go: (Route) -> Unit = { r -> stack.add(r) }
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     val tab: (Route) -> Unit = { r -> stack.clear(); stack.add(r) }
-    val refresh: () -> Unit = { rev++ }
+    // 写库之后调它：页面把 DataRev.v 当查询 key，自己会重新取数，不再销毁整棵界面
+    val refresh: () -> Unit = { DataRev.bump() }
 
     val route = stack.last()
     val showTabs = route is Route.Home || route is Route.Customers ||
@@ -180,7 +180,9 @@ fun App() {
                     )
                 )
         ) {
-            key(rev, route) {
+            // 只按路由重建页面：以前 rev 也在 key 里，保存一次就把整页连输入、滚动、
+            // 地图实例全拆了重建，点一下就是一次明显掉帧
+            key(route) {
                 when (val r = route) {
                     is Route.Home -> HomeScreen(go, homeUi)
 
