@@ -33,6 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -323,28 +327,32 @@ private fun CustomerRow(
                         )
                     }
                     // 备注里常写着门牌、口味、赊账习惯，带一行省得每次都点进去看；
-                    // 只给一行，长了省略号收掉。左边一根细竖线，跟电话区分开
+                    // 只给一行，长了省略号收掉。
+                    // 左边那根竖线直接画在文字自己身上：高度跟着这一行的实际高度走，
+                    // 用固定高度的 Box 排，字号或行高一变就会跟文字错开半格
                     if (c.note.isNotBlank()) {
-                        Row(
-                            Modifier.padding(top = 3.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                Modifier
-                                    .padding(top = 2.5.dp)
-                                    .width(2.dp)
-                                    .height(12.dp)
-                                    .background(Blue.copy(alpha = 0.35f), RoundedCornerShape(1.dp))
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                c.note,
-                                fontSize = 11.sp,
-                                color = Sub,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        val bar = Blue.copy(alpha = 0.35f)
+                        Text(
+                            c.note,
+                            fontSize = 11.sp,
+                            color = Sub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 4.dp, start = 9.dp)
+                                .drawBehind {
+                                    val bw = 1.8.dp.toPx()
+                                    // 上下各内缩一点，正好压在这一行汉字的墨迹上：
+                                    // 缩多了线会显得比字短、比字高，看着就像没对齐
+                                    val inset = 1.2.dp.toPx()
+                                    drawRoundRect(
+                                        color = bar,
+                                        topLeft = Offset(-9.dp.toPx(), inset),
+                                        size = Size(bw, (size.height - inset * 2).coerceAtLeast(bw)),
+                                        cornerRadius = CornerRadius(bw / 2f, bw / 2f)
+                                    )
+                                }
+                        )
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
