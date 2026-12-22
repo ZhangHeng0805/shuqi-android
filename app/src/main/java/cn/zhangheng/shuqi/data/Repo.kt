@@ -251,21 +251,29 @@ object Repo {
 
     fun customers(keyword: String): List<CustomerBrief> {
         val k = "%${keyword.trim()}%"
+        // 欠款、欠瓶一次性聚合完再 JOIN 回来。以前是每户各跑 4 条相关子查询，
+        // 45 户看不出差别，上千户就要逐户扫 4000 次；这样只扫一遍表。
+        // 电话还是保留标量子查询：SQLite 3.22（Android 10）没有窗口函数，取不到「第一条」
         val sql = """
-            SELECT t.* FROM (
-              SELECT c.id AS id,c.name AS name,
-                (SELECT phone FROM customer_phone p WHERE p.customer_id=c.id ORDER BY sort,id LIMIT 1) AS phone,
-                (SELECT COALESCE(SUM(credit),0) FROM bill b WHERE b.customer_id=c.id)
-                  - (SELECT COALESCE(SUM(amount),0) FROM repay rp WHERE rp.customer_id=c.id) AS debt,
-                (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id WHERE b.customer_id=c.id)
-                  - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.customer_id=c.id) AS bottles
-              FROM customer c
-              WHERE ?='%%' OR c.name LIKE ? OR c.note LIKE ?
-                OR EXISTS(SELECT 1 FROM customer_phone p WHERE p.customer_id=c.id AND p.phone LIKE ?)
-                OR EXISTS(SELECT 1 FROM customer_addr a WHERE a.customer_id=c.id AND a.addr LIKE ?)
-            ) t
-            ORDER BY CASE WHEN t.debt>0.001 THEN 0 WHEN t.bottles>0 THEN 1 ELSE 2 END,
-                     t.debt DESC, t.bottles DESC, t.id DESC
+            SELECT c.id AS id, c.name AS name,
+              (SELECT phone FROM customer_phone p WHERE p.customer_id=c.id ORDER BY sort,id LIMIT 1) AS phone,
+              COALESCE(bb.credit,0) - COALESCE(rr.amount,0) AS debt,
+              COALESCE(ii.qty,0) - COALESCE(ee.qty,0) AS bottles
+            FROM customer c
+            LEFT JOIN (SELECT customer_id, SUM(credit) AS credit FROM bill GROUP BY customer_id) bb
+                   ON bb.customer_id=c.id
+            LEFT JOIN (SELECT customer_id, SUM(amount) AS amount FROM repay GROUP BY customer_id) rr
+                   ON rr.customer_id=c.id
+            LEFT JOIN (SELECT b.customer_id AS cid, SUM(i.qty) AS qty
+                         FROM bill_item i JOIN bill b ON b.id=i.bill_id
+                        GROUP BY b.customer_id) ii ON ii.cid=c.id
+            LEFT JOIN (SELECT customer_id, SUM(qty) AS qty FROM empty_return GROUP BY customer_id) ee
+                   ON ee.customer_id=c.id
+            WHERE ?='%%' OR c.name LIKE ? OR c.note LIKE ?
+              OR EXISTS(SELECT 1 FROM customer_phone p WHERE p.customer_id=c.id AND p.phone LIKE ?)
+              OR EXISTS(SELECT 1 FROM customer_addr a WHERE a.customer_id=c.id AND a.addr LIKE ?)
+            ORDER BY CASE WHEN debt>0.001 THEN 0 WHEN bottles>0 THEN 1 ELSE 2 END,
+                     debt DESC, bottles DESC, c.id DESC
         """.trimIndent()
         val out = mutableListOf<CustomerBrief>()
         r().rawQuery(sql, arrayOf(k, k, k, k, k)).use { c ->

@@ -1,0 +1,473 @@
+package cn.zhangheng.shuqi.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import cn.zhangheng.shuqi.BuildConfig
+import cn.zhangheng.shuqi.data.AddrInput
+import cn.zhangheng.shuqi.data.BillRow
+import cn.zhangheng.shuqi.data.BottleType
+import cn.zhangheng.shuqi.data.CustStats
+import cn.zhangheng.shuqi.data.CustomerBrief
+import cn.zhangheng.shuqi.data.CustomerDetail
+import cn.zhangheng.shuqi.data.RepayRow
+import cn.zhangheng.shuqi.data.Repo
+import cn.zhangheng.shuqi.data.ReturnRow
+import cn.zhangheng.shuqi.util.CallWatch
+import cn.zhangheng.shuqi.util.Contacts
+import cn.zhangheng.shuqi.util.Loc
+import cn.zhangheng.shuqi.util.Pinyin
+import kotlinx.coroutines.launch
+import java.text.Collator
+import java.util.Locale
+
+
+@Composable
+fun HomeScreen(onNav: (Route) -> Unit, ui: HomeUi = remember { HomeUi() }) {
+    val rep = remember(DataRev.v) { Repo.report() }
+    val stock = remember(DataRev.v) { Repo.stock() }
+    val recent = remember(DataRev.v) { Repo.bills(null, 3) }
+    // 客户数只要一个数字，别再跑一遍整张客户列表的重查询（以前这里每帧都在查库）
+    val custCount = remember(DataRev.v) { Repo.customerCount() }
+    val ctx = LocalContext.current
+    var stockDetail by remember { mutableStateOf(false) }
+
+    // 来电识别开关：只监听来电号码，不读通话内容
+    var callOn by remember { mutableStateOf(CallWatch.isOn()) }
+    fun callPerms(): Array<String> {
+        val l = mutableListOf(
+            android.Manifest.permission.READ_PHONE_STATE,
+            android.Manifest.permission.READ_CALL_LOG
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            l += android.Manifest.permission.POST_NOTIFICATIONS
+        }
+        return l.toTypedArray()
+    }
+
+    fun hasCallPerms(): Boolean = callPerms().all {
+        ContextCompat.checkSelfPermission(ctx, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    val callPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (hasCallPerms() && CallWatch.start(ctx)) {
+            callOn = true
+            android.widget.Toast.makeText(ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            callOn = false
+            android.widget.Toast.makeText(
+                ctx, "没给权限，来电识别开不了（需要电话和通知权限）",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    // 进首页时权限都在就自动接着监听
+    LaunchedEffect(Unit) {
+        if (hasCallPerms() && !CallWatch.isOn()) {
+            if (CallWatch.start(ctx)) callOn = true
+        }
+    }
+
+    val homeScroll = ui.scroll
+    Box(Modifier.fillMaxSize()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(homeScroll)
+    ) {
+        AppBar(
+            title = "送气助手",
+            subtitle = todayLabel(),
+            action = "瓶种",
+            onAction = { onNav(Route.Types) }
+        )
+
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+            // 快捷入口：收在最上面一排，不再占着屏幕中间
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                QuickBtn("＋", "开单", "记账", Blue, BlueSoft, Modifier.weight(1f)) {
+                    onNav(Route.Pick)
+                }
+                QuickBtn("气", "充气", "去气站", Violet, VioletSoft, Modifier.weight(1f)) {
+                    onNav(Route.Fill)
+                }
+                QuickBtn(
+                    "户", "客户", "${custCount} 户", Ok, OkSoft, Modifier.weight(1f)
+                ) { onNav(Route.Customers) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                QuickBtn("瓶", "库存", "${stock.size} 种", Warn, WarnSoft, Modifier.weight(1f)) {
+                    onNav(Route.Stock)
+                }
+                QuickBtn("账", "记账单", "手里·开销", Ok, OkSoft, Modifier.weight(1f)) {
+                    onNav(Route.Cash)
+                }
+                QuickBtn("备", "备份", "与同步", Ink2, Color(0xFFF1F3F7), Modifier.weight(1f)) {
+                    onNav(Route.Backup)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                QuickBtn(
+                    if (callOn) "✓" else "☎",
+                    "来电识别",
+                    if (callOn) "已开启" else "未开启",
+                    if (callOn) Ok else Ink2,
+                    if (callOn) OkSoft else Color(0xFFF1F3F7),
+                    Modifier.weight(1f)
+                ) {
+                    if (callOn) {
+                        CallWatch.stop(ctx)
+                        callOn = false
+                        android.widget.Toast.makeText(
+                            ctx, "来电识别已关闭", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (hasCallPerms()) {
+                        if (CallWatch.start(ctx)) {
+                            callOn = true
+                            android.widget.Toast.makeText(
+                                ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else {
+                        callPerm.launch(callPerms())
+                    }
+                }
+            }
+
+            // 欠款 / 欠瓶 提醒：放最上面，开门先看见
+            if (rep.debtTotal > 0 || rep.atCustomer > 0) {
+                CardBox(onClick = { onNav(Route.Customers) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(WarnSoft),
+                            contentAlignment = Alignment.Center
+                        ) { Text("!", color = Warn, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("今日要提醒", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                            Text(
+                                buildString {
+                                    if (rep.debtTotal > 0) append("${rep.debtCount} 户欠款 ¥${money2(rep.debtTotal)}")
+                                    if (rep.debtTotal > 0 && rep.atCustomer > 0) append("　·　")
+                                    if (rep.atCustomer > 0) append("客户欠瓶 ${rep.atCustomer} 只")
+                                },
+                                fontSize = 12.sp,
+                                color = Warn
+                            )
+                        }
+                        Text("›", color = Sub, fontSize = 20.sp)
+                    }
+                }
+            }
+
+            // 今日统计（放在屏幕中间当主角）
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("今日统计", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                    Spacer(Modifier.width(6.dp))
+                    Text(todayLabel(), fontSize = 10.5.sp, color = Sub)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "报表 ›",
+                        fontSize = 12.sp,
+                        color = Blue,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onNav(Route.Report()) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.height(11.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark)
+                    BigKV(
+                        "实收",
+                        "¥${money2(rep.cash + rep.wechat + rep.alipay + rep.repayTotal)}",
+                        Ok
+                    )
+                    BigKV(
+                        "挂账未结",
+                        "¥${money2(rep.debtTotal)}",
+                        if (rep.debtTotal > 0.001) Warn else InkDark
+                    )
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    "${rep.billCount} 单 · 卖出 ${rep.soldQty} 只 · 收回欠款 ¥${money2(rep.repayTotal)}",
+                    fontSize = 11.sp,
+                    color = Sub
+                )
+                Spacer(Modifier.height(10.dp))
+                Divider()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SmallKV("现金", "¥${money2(rep.cash)}")
+                    SmallKV("微信", "¥${money2(rep.wechat)}")
+                    SmallKV("支付宝", "¥${money2(rep.alipay)}")
+                    SmallKV("收回", "¥${money2(rep.repayTotal)}", Ok)
+                }
+                Spacer(Modifier.height(10.dp))
+                Divider()
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    SmallKV("满瓶库存", "${rep.fullLeft}", Blue)
+                    SmallKV("空瓶待充", "${rep.emptyLeft}")
+                    SmallKV("客户欠瓶", "${rep.atCustomer}")
+                    Text(
+                        "结存 ›",
+                        fontSize = 11.5.sp,
+                        color = Blue,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onNav(Route.Stock) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                if (stock.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { stockDetail = true }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            stock.joinToString("　") {
+                                "${it.type.name} 满 ${it.full} · 空 ${it.empty}" +
+                                    if (it.atCustomer > 0) " · 欠瓶 ${it.atCustomer}" else ""
+                            },
+                            fontSize = 10.sp,
+                            color = Sub,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("详情 ›", fontSize = 10.sp, color = Blue)
+                    }
+                    if (stockDetail) {
+                        StockDetailDialog(stock) { stockDetail = false }
+                    }
+                }
+                if (rep.fillAmount > 0 || rep.fillCredit > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Divider()
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        SmallKV("充气费", "¥${money2(rep.fillAmount)}", Violet)
+                        SmallKV("已付气站", "¥${money2(rep.fillPaid)}", Ok)
+                        SmallKV("欠气站", "¥${money2(rep.fillCredit)}", if (rep.fillCredit > 0) Warn else InkDark)
+                    }
+                }
+            }
+
+            // 收款构成：今天钱从哪个口子进来的（7 天趋势图挪到报表页了）
+            PayMixCard(
+                cash = rep.cash + rep.repayCash,
+                wechat = rep.wechat + rep.repayWechat,
+                alipay = rep.alipay + rep.repayAlipay,
+                repay = rep.repayTotal
+            )
+
+            if (recent.isNotEmpty()) {
+                SectionTitle("最近开单", "全部 ›", onRight = { onNav(Route.Report("开单")) })
+                recent.forEach { b ->
+                    CardBox(onClick = { onNav(Route.Detail(b.customerId)) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(b.customerName, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${dayTime(b.ts)}　${b.summary}",
+                                    fontSize = 11.5.sp,
+                                    color = Sub
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                when {
+                                    b.credit <= 0.001 -> Text("已现结", fontSize = 11.sp, color = Ok)
+                                    b.settled -> Text("已结清", fontSize = 11.sp, color = Ok)
+                                    else -> Text(
+                                        "还欠 ¥${money2(b.remain)}",
+                                        fontSize = 11.sp,
+                                        color = Warn
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                "数据都存在本机，换手机前记得导出备份 ›",
+                fontSize = 10.5.sp,
+                color = Sub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onNav(Route.Backup) }
+                    .padding(top = 6.dp, bottom = 2.dp),
+                textAlign = TextAlign.Center
+            )
+            Text(
+                "作者：星曦向荣　zhangheng_0805@163.com　v${BuildConfig.VERSION_NAME}",
+                fontSize = 10.sp,
+                color = Sub.copy(alpha = 0.75f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 6.dp),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+        BackToTopButton(
+            homeScroll,
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 18.dp)
+        )
+    }
+}
+
+/** 直接跳到系统拨号界面，把号码带过去（不自动拨出，避免通话权限）。 */
+internal fun dial(ctx: android.content.Context, number: String) {
+    try {
+        val uri = android.net.Uri.parse("tel:" + android.net.Uri.encode(number.trim()))
+        ctx.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_DIAL, uri)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(ctx, "这台机器没有拨号界面", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun QuickBtn(
+    icon: String,
+    title: String,
+    sub: String,
+    color: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .clickable { onClick() }
+            .padding(vertical = 9.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(icon, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = color)
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = InkDark,
+            maxLines = 1
+        )
+        Text(sub, fontSize = 9.5.sp, color = Sub, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BigKV(key: String, value: String, valueColor: Color = InkDark) {
+    Column {
+        Text(key, fontSize = 11.sp, color = Sub)
+        Spacer(Modifier.height(2.dp))
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = valueColor)
+    }
+}
+
+@Composable
+private fun SmallKV(key: String, value: String, valueColor: Color = InkDark) {
+    Column {
+        Text(key, fontSize = 10.5.sp, color = Sub, maxLines = 1)
+        Spacer(Modifier.height(1.dp))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = valueColor)
+    }
+}

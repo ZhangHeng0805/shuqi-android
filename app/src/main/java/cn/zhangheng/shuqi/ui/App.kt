@@ -30,7 +30,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,19 +62,76 @@ sealed interface Route {
     data class Nav(val lat: Double, val lng: Double, val name: String) : Route
 }
 
+/**
+ * 路由 ↔ 字符串。栈要交给 rememberSaveable 存，Route 不是 Parcelable，
+ * 就编成 "detail|12" 这种短串，进程被系统杀掉再回来还能停在原来那一页。
+ */
+private fun Route.savedKey(): String = when (this) {
+    Route.Home -> "home"
+    Route.Customers -> "customers"
+    Route.Pick -> "pick"
+    Route.Fill -> "fill"
+    Route.Stock -> "stock"
+    Route.Types -> "types"
+    Route.Backup -> "backup"
+    Route.Cash -> "cash"
+    Route.Sync -> "sync"
+    is Route.Edit -> "edit|${id ?: -1}"
+    is Route.Detail -> "detail|$id"
+    is Route.Bill -> "bill|$customerId|${billId ?: -1}"
+    is Route.Report -> "report|${tab.orEmpty()}"
+    // 导航页带着高德地图实例，恢复回来也是空白，一律回工作台
+    is Route.Nav -> "home"
+}
+
+private fun routeFromKey(k: String): Route {
+    val p = k.split("|")
+    return when (p[0]) {
+        "customers" -> Route.Customers
+        "pick" -> Route.Pick
+        "fill" -> Route.Fill
+        "stock" -> Route.Stock
+        "types" -> Route.Types
+        "backup" -> Route.Backup
+        "cash" -> Route.Cash
+        "sync" -> Route.Sync
+        "edit" -> Route.Edit(p.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 })
+        "detail" -> p.getOrNull(1)?.toLongOrNull()?.let { Route.Detail(it) } ?: Route.Home
+        "bill" -> p.getOrNull(1)?.toLongOrNull()?.let {
+            Route.Bill(it, p.getOrNull(2)?.toLongOrNull()?.takeIf { b -> b > 0 })
+        } ?: Route.Home
+        "report" -> Route.Report(p.getOrNull(1)?.takeIf { it.isNotBlank() })
+        else -> Route.Home
+    }
+}
+
+private val RouteStackSaver: Saver<SnapshotStateList<Route>, Any> = Saver(
+    save = { s -> ArrayList(s.map { it.savedKey() }) },
+    restore = { v ->
+        @Suppress("UNCHECKED_CAST")
+        val keys = v as List<String>
+        mutableStateListOf<Route>().apply {
+            keys.forEach { add(routeFromKey(it)) }
+            if (isEmpty()) add(Route.Home)
+        }
+    }
+)
+
 @Composable
 fun App() {
     val ctx = LocalContext.current
     Repo.init(ctx)
 
-    val stack = remember { mutableStateListOf<Route>(Route.Home) }
+    val stack = rememberSaveable(saver = RouteStackSaver) {
+        mutableStateListOf<Route>(Route.Home)
+    }
     // 报表页的标签和筛选放这一层，退出去再进来还是原来那一页
-    val reportUi = remember { ReportUi() }
+    val reportUi = rememberSaveable(saver = ReportUiSaver) { ReportUi() }
     // 工作台 / 客户列表的滚动位置也放这一层，点进详情再返回不跳回顶部
-    val homeUi = remember { HomeUi() }
-    val customersUi = remember { CustomersUi() }
+    val homeUi = rememberSaveable(saver = HomeUiSaver) { HomeUi() }
+    val customersUi = rememberSaveable(saver = CustomersUiSaver) { CustomersUi() }
     // 进来挑客户开单时是另一条链路，单独记自己的滚动位置
-    val pickUi = remember { CustomersUi() }
+    val pickUi = rememberSaveable(saver = CustomersUiSaver) { CustomersUi() }
 
     val go: (Route) -> Unit = { r -> stack.add(r) }
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }

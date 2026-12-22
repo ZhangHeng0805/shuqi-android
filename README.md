@@ -85,8 +85,16 @@ app/src/main/java/cn/zhangheng/shuqi/
 └── ui/
     ├── Theme.kt             配色（主色 #2563EB）
     ├── Common.kt            AppBar / 卡片 / 数字框 / 输入法类型 / 左滑删除 / 回顶按钮 / 库存详情弹窗
-    ├── Screens1.kt          首页、客户列表、客户编辑、客户详情
-    ├── Screens2.kt          报表、开单（含改单）、充气、库存、瓶种设置
+    ├── UiState.kt           工作台、客户列表的滚动位置与搜索词（可随进程恢复）
+    ├── HomeScreen.kt        工作台
+    ├── CustomersScreen.kt   客户列表（未结算置顶 + 拼音首字母分组 + 右侧字母条）
+    ├── CustomerEditScreen.kt 客户新增 / 编辑
+    ├── CustomerDetailScreen.kt 客户详情（用气、欠瓶、开单/收款/退瓶三个标签）
+    ├── BillScreen.kt        开单（含改单）
+    ├── FillScreen.kt        记一笔充气
+    ├── StockScreen.kt       库存结存
+    ├── ReportScreen.kt      报表（概览 / 开单 / 充气 / 库存 / 排行）
+    ├── TypesScreen.kt       气瓶种类与价格
     ├── Screens3.kt          备份与恢复
     ├── CashScreen.kt        记账单
     ├── SyncScreen.kt        局域网扫码同步
@@ -96,7 +104,7 @@ app/src/main/java/cn/zhangheng/shuqi/
     ├── NavScreen.kt         内置简易地图与路线
     ├── Charts.kt            柱状图
     ├── DayPicker.kt         日期选择
-    └── App.kt               路由与底部导航
+    └── App.kt               路由与底部导航（栈用 rememberSaveable，被杀进程后能回到原页）
 ```
 
 ## 数据库
