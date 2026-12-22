@@ -106,6 +106,9 @@ fun CashScreen(onBack: () -> Unit) {
     var dayFrom by remember { mutableStateOf<Long?>(null) }
     var dayTo by remember { mutableStateOf<Long?>(null) }
     var pickWhich by remember { mutableStateOf(0) }
+    // 明细再分「日结 / 开销」，开销不设类别，想找哪笔直接搜备注或金额
+    var kindFilter by remember { mutableStateOf("全部") }
+    var kw by remember { mutableStateOf("") }
 
     val monthStart = remember {
         Calendar.getInstance().apply {
@@ -338,13 +341,50 @@ fun CashScreen(onBack: () -> Unit) {
                 }
                 list.sortedWith(compareByDescending<CashItem> { it.day }.thenByDescending { it.ts })
             }
-            val feedDays = feed.count { it.kind == "day" }
-            val feedOut = feed.filter { it.kind == "out" }.sumOf { it.amount }
-            SectionTitle("共 ${feed.size} 条", "日结 $feedDays 天 · 开销 ¥${money2(feedOut)}")
-            if (feed.isEmpty()) {
-                Hint("这段时间还没有记录。算完账把现金、微信、支付宝填上去，花出去的钱也记一笔。")
+            // 再按种类挑：日结 / 开销；开销不设类别，下面搜索框按备注或金额找
+            val dayCnt = feed.count { it.kind == "day" }
+            val outCnt = feed.count { it.kind == "out" }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                FilterChip("全部", feed.size, kindFilter == "全部") { kindFilter = "全部" }
+                FilterChip("日结", dayCnt, kindFilter == "日结") { kindFilter = "日结" }
+                FilterChip("开销", outCnt, kindFilter == "开销") { kindFilter = "开销" }
             }
-            feed.forEach { item ->
+            OutlinedTextField(
+                value = kw,
+                onValueChange = { kw = it },
+                placeholder = { Text("搜备注或金额，例如「加油」「300」", fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            val kwT = kw.trim()
+            val kindOnly = when (kindFilter) {
+                "日结" -> feed.filter { it.kind == "day" }
+                "开销" -> feed.filter { it.kind == "out" }
+                else -> feed
+            }
+            val shown = if (kwT.isBlank()) kindOnly else kindOnly.filter {
+                it.note.contains(kwT, ignoreCase = true) || money2(it.amount).contains(kwT)
+            }
+            val feedDays = shown.count { it.kind == "day" }
+            val feedOut = shown.filter { it.kind == "out" }.sumOf { it.amount }
+            SectionTitle("共 ${shown.size} 条", "日结 $feedDays 天 · 开销 ¥${money2(feedOut)}")
+            if (shown.isEmpty()) {
+                Hint(
+                    if (feed.isEmpty()) {
+                        "这段时间还没有记录。算完账把现金、微信、支付宝填上去，花出去的钱也记一笔。"
+                    } else {
+                        "没有匹配的记录。换个词搜，或者把上面的筛选改回「全部」。"
+                    }
+                )
+            }
+            shown.forEach { item ->
                 if (item.kind == "day") {
                     SwipeDelete(onDelete = { delDay = item.day }) {
                         CardBox {
