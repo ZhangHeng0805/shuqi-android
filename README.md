@@ -4,7 +4,7 @@
 
 作者：星曦向荣　邮箱：zhangheng_0805@163.com
 
-当前版本：`1.1.0`（versionCode 11）
+当前版本：`1.1.2`（versionCode 13）
 
 ## 界面
 
@@ -141,6 +141,8 @@ gradlew.bat compileDebugKotlin --console=plain
 ```
 
 改过依赖时再补跑 `checkDebugDuplicateClasses`——依赖冲突只在打包期暴露，compile 看不出来。
+
+**分享用的包**：`app/build.gradle.kts` 里只保留 `arm64-v8a` 一种 ABI，release 开 R8 混淆 + 资源压缩，APK 从 85MB 降到 51MB。代价是 32 位老手机装不上（2018 年后的机器基本都是 64 位）。release 沿用 debug 签名，不上架商店。
 
 依赖全部走阿里云镜像（`~\.gradle\init.gradle`），Gradle 走腾讯镜像（`gradle\wrapper\gradle-wrapper.properties`）。
 
