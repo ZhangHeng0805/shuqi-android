@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.BillBottle
 import cn.zhangheng.shuqi.data.BillExtra
 import cn.zhangheng.shuqi.data.BillLine
 import cn.zhangheng.shuqi.data.BottleType
@@ -81,6 +82,18 @@ fun BillScreen(
             old?.returns?.forEach { (k, v) -> put(k, v) }
         }
     }
+    // 押瓶 / 卖瓶：这一单顺手押出去或卖断的满瓶，减店里库存，两种都不算客户欠瓶
+    val depQty = remember {
+        mutableStateMapOf<Long, Int>().apply {
+            old?.bottles?.forEach { put(it.typeId, it.qty) }
+        }
+    }
+    val depKind = remember {
+        mutableStateMapOf<Long, String>().apply {
+            old?.bottles?.forEach { put(it.typeId, it.kind) }
+        }
+    }
+    val stockFull = remember(DataRev.v) { Repo.stock().associate { it.type.id to it.full } }
 
     var cash by remember { mutableStateOf(dg(old?.cash ?: 0.0)) }
     var wechat by remember { mutableStateOf(dg(old?.wechat ?: 0.0)) }
@@ -103,7 +116,7 @@ fun BillScreen(
         (alipay.toDoubleOrNull() ?: 0.0)
     val credit = (total - paid).coerceAtLeast(0.0)
 
-    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras)
+    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras, depQty, depKind)
     val origSig = remember { sig() }
     var askExit by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
@@ -195,6 +208,53 @@ fun BillScreen(
                             textAlign = TextAlign.End,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                    // 押 / 卖瓶：满瓶出库，不动客户欠瓶；钱自己写在下面的「额外收费」里
+                    val dep0 = depQty[t.id] ?: 0
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("押 / 卖瓶", fontSize = 12.sp, color = Ink2)
+                            Text(
+                                "店里满瓶 ${stockFull[t.id] ?: 0} 只",
+                                fontSize = 10.5.sp,
+                                color = Sub
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(BillBottle.DEPOSIT, BillBottle.SOLD).forEach { k ->
+                                val on = (depKind[t.id] ?: BillBottle.DEPOSIT) == k
+                                Text(
+                                    k,
+                                    fontSize = 11.sp,
+                                    color = if (on) Color.White else Blue,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (on) Blue else BlueSoft)
+                                        .clickable { depKind[t.id] = k }
+                                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        NumField(value = dep0) { depQty[t.id] = it }
+                    }
+                    if (dep0 > 0) {
+                        val kind0 = depKind[t.id] ?: BillBottle.DEPOSIT
+                        val full0 = stockFull[t.id] ?: 0
+                        Spacer(Modifier.height(6.dp))
+                        if (dep0 > full0) {
+                            Hint(
+                                "店里只剩 $full0 只满瓶，这次记 $dep0 只会记成负数，先核对一下数量。",
+                                Warn, WarnSoft
+                            )
+                        } else {
+                            Hint(
+                                "这次${kind0} $dep0 只：满瓶 $full0 → ${full0 - dep0}，不记客户欠瓶；" +
+                                    "钱写在下面「额外收费」里。",
+                                Ink2, Color(0xFFF4F6FA)
+                            )
+                        }
                     }
                 }
             }
@@ -338,7 +398,12 @@ fun BillScreen(
                     val ex = extras
                         .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
                         .filter { it.amount > 0 }
-                    if (lines.isEmpty() && ex.isEmpty()) return@Button
+                    // 押出去 / 卖断的瓶：只记数量，钱在额外收费里
+                    val btl = types.mapNotNull { t ->
+                        val n = depQty[t.id] ?: 0
+                        if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null
+                    }
+                    if (lines.isEmpty() && ex.isEmpty() && btl.isEmpty()) return@Button
                     if (isEdit && billId != null) {
                         Repo.updateBill(
                             billId, lines,
@@ -347,7 +412,8 @@ fun BillScreen(
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
                             note.trim(),
-                            ex
+                            ex,
+                            btl
                         )
                     } else {
                         Repo.saveBill(
@@ -357,7 +423,8 @@ fun BillScreen(
                             alipay.toDoubleOrNull() ?: 0.0,
                             ret.filter { it.value > 0 },
                             note.trim(),
-                            ex
+                            ex,
+                            btl
                         )
                     }
                     onSaved()
@@ -401,13 +468,18 @@ private fun billSig(
     wechat: String,
     alipay: String,
     note: String,
-    extras: List<Pair<String, String>>
+    extras: List<Pair<String, String>>,
+    deposits: Map<Long, Int>,
+    depositKinds: Map<Long, String>
 ): String {
     val body = types.joinToString(";") { t ->
         "${t.id}:${qty[t.id] ?: 0}:${price[t.id] ?: ""}:${ret[t.id] ?: 0}"
     }
     val ex = extras.joinToString(";") { "${it.first}:${it.second}" }
-    return "$body|$cash|$wechat|$alipay|$note|$ex"
+    val dp = types.joinToString(";") { t ->
+        "${t.id}:${deposits[t.id] ?: 0}:${depositKinds[t.id] ?: ""}"
+    }
+    return "$body|$cash|$wechat|$alipay|$note|$ex|$dp"
 }
 
 @Composable

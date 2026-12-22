@@ -113,7 +113,7 @@ object Repo {
     fun stock(): List<StockLine> = memo("stock") {
         val sql = """
             SELECT t.id,t.name,t.weight,t.sell_price,t.fill_price,
-              COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0) AS full_qty,
+              COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0)-COALESCE(bb.q,0) AS full_qty,
               COALESCE(o.empty_qty,0)+COALESCE(er.q,0)-COALESCE(fo.q,0)+COALESCE(ad.e,0) AS empty_qty,
               COALESCE(bi.q,0)-COALESCE(er.q,0) AS at_cust
             FROM bottle_type t
@@ -124,6 +124,7 @@ object Repo {
             LEFT JOIN (SELECT type_id,SUM(qty) q FROM empty_return GROUP BY type_id) er ON er.type_id=t.id
             LEFT JOIN (SELECT type_id,SUM(full_delta) f,SUM(empty_delta) e FROM stock_adj GROUP BY type_id) ad
                    ON ad.type_id=t.id
+            LEFT JOIN (SELECT type_id,SUM(qty) q FROM bill_bottle GROUP BY type_id) bb ON bb.type_id=t.id
             WHERE t.active=1 ORDER BY t.sort,t.id
         """.trimIndent()
         val out = mutableListOf<StockLine>()
@@ -437,6 +438,20 @@ object Repo {
                 }
             }
         }
+        // 开单时押出去 / 卖断的瓶也算瓶进出，钱记在那一单的额外收费里，这里只数数量
+        r().rawQuery(
+            """SELECT bb.kind,SUM(bb.qty) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
+               WHERE b.ts>=? AND b.ts<? GROUP BY bb.kind""",
+            arrayOf(from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val n = c.getInt(1)
+                when (c.getString(0)) {
+                    BillBottle.DEPOSIT -> depQ += n
+                    BillBottle.SOLD -> sellQ += n
+                }
+            }
+        }
         BottleFlow(buyQ, buyA, backQ, backA, depQ, depA, sellQ, sellA)
     }
 
@@ -654,7 +669,8 @@ object Repo {
         alipay: Double,
         returns: Map<Long, Int>,
         note: String,
-        extras: List<BillExtra> = emptyList()
+        extras: List<BillExtra> = emptyList(),
+        bottles: List<BillBottle> = emptyList()
     ): Long {
         // 额外收费（装管阀这类）也计入这一单的总额，挂账、收款都按总额算
         val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
@@ -695,6 +711,7 @@ object Repo {
                 }
                 db.insert("empty_return", null, cv)
             }
+            insertBottles(db, billId, bottles)
             // 这一单落在今天，顺带把这天和这个客户的汇总重算掉
             rebuildDay(db, now)
             rebuildCustomer(db, customerId)
@@ -743,7 +760,16 @@ object Repo {
         ).use { c ->
             while (c.moveToNext()) extras += BillExtra(c.str("name"), c.dbl("amount"))
         }
-        return h.copy(lines = lines, returns = ret, extras = extras)
+        val bottles = mutableListOf<BillBottle>()
+        db.rawQuery(
+            "SELECT type_id,kind,qty FROM bill_bottle WHERE bill_id=? ORDER BY id",
+            arrayOf(id.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                bottles += BillBottle(c.lng("type_id"), c.str("kind"), c.int("qty"))
+            }
+        }
+        return h.copy(lines = lines, returns = ret, extras = extras, bottles = bottles)
     }
 
     /** 把一单的额外收费写进去；改单时先整批删再整批写 */
@@ -758,6 +784,18 @@ object Repo {
         }
     }
 
+    /** 一单里押出去 / 卖断的瓶，数量只记正数 */
+    private fun insertBottles(db: SQLiteDatabase, billId: Long, bottles: List<BillBottle>) {
+        bottles.filter { it.qty > 0 }.forEach { b ->
+            db.insert("bill_bottle", null, ContentValues().apply {
+                put("bill_id", billId)
+                put("type_id", b.typeId)
+                put("kind", b.kind)
+                put("qty", b.qty)
+            })
+        }
+    }
+
     fun updateBill(
         id: Long,
         lines: List<BillLine>,
@@ -766,7 +804,8 @@ object Repo {
         alipay: Double,
         returns: Map<Long, Int>,
         note: String,
-        extras: List<BillExtra> = emptyList()
+        extras: List<BillExtra> = emptyList(),
+        bottles: List<BillBottle> = emptyList()
     ) {
         val old = bill(id) ?: return
         val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
@@ -787,7 +826,9 @@ object Repo {
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
             db.delete("empty_return", "bill_id=?", arrayOf(id.toString()))
             db.delete("bill_extra", "bill_id=?", arrayOf(id.toString()))
+            db.delete("bill_bottle", "bill_id=?", arrayOf(id.toString()))
             insertExtras(db, id, extras)
+            insertBottles(db, id, bottles)
             lines.filter { it.qty > 0 }.forEach { line ->
                 val itemCv = ContentValues().apply {
                     put("bill_id", id)
@@ -832,6 +873,7 @@ object Repo {
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
             db.delete("empty_return", "bill_id=?", arrayOf(id.toString()))
             db.delete("bill_extra", "bill_id=?", arrayOf(id.toString()))
+            db.delete("bill_bottle", "bill_id=?", arrayOf(id.toString()))
             // 这一单收过的钱不删，只是不再挂在单上，变成冲总欠款
             db.update(
                 "repay",
@@ -918,7 +960,10 @@ object Repo {
                  WHERE i.bill_id=b.id) AS s,
               (SELECT COALESCE(SUM(qty),0) FROM bill_item WHERE bill_id=b.id) AS qty,
               (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE bill_id=b.id) AS ret,
-              COALESCE((SELECT SUM(x.amount) FROM bill_extra x WHERE x.bill_id=b.id),0) AS examt
+              COALESCE((SELECT SUM(x.amount) FROM bill_extra x WHERE x.bill_id=b.id),0) AS examt,
+              COALESCE((SELECT GROUP_CONCAT(bb.kind||' '||t2.name||' '||bb.qty||' 只',' ')
+                 FROM bill_bottle bb JOIN bottle_type t2 ON t2.id=bb.type_id
+                 WHERE bb.bill_id=b.id),'') AS bbs
             FROM bill b JOIN customer c ON c.id=b.customer_id
             $where
             ORDER BY b.ts DESC LIMIT $limit
@@ -930,7 +975,7 @@ object Repo {
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
                     c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
-                    c.dbl("examt")
+                    c.dbl("examt"), c.str("bbs")
                 )
             }
         }
@@ -1736,11 +1781,19 @@ object Repo {
         one("SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE ts>=? AND ts<?") { c ->
             put("er_qty", c.getInt(0))
         }
+        var adjFull = 0
+        var adjEmpty = 0
         one("SELECT COALESCE(SUM(full_delta),0),COALESCE(SUM(empty_delta),0)" +
             " FROM stock_adj WHERE ts>=? AND ts<?") { c ->
-            put("adj_full", c.getInt(0))
-            put("adj_empty", c.getInt(1))
+            adjFull = c.getInt(0)
+            adjEmpty = c.getInt(1)
         }
+        // 开单时押出去 / 卖断的满瓶也是当天出的货，并进「调整」这一项，
+        // 每日结存往前倒推才不会把这几只算漏
+        one("SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id" +
+            " WHERE b.ts>=? AND b.ts<?") { c -> adjFull -= c.getInt(0) }
+        put("adj_full", adjFull)
+        put("adj_empty", adjEmpty)
 
         db.delete("daily_stat", "day=?", arrayOf(a))
         db.insertOrThrow("daily_stat", null, cv)

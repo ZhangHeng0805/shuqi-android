@@ -287,6 +287,23 @@ object Backup {
                         }
                     }
                     if (extras.length() > 0) o.put("extras", extras)
+                    // 押出去 / 卖断的瓶也要带走，不然对面库存会多出这几只
+                    val bottles = JSONArray()
+                    db.rawQuery(
+                        """SELECT t.name,bb.kind,bb.qty FROM bill_bottle bb
+                           JOIN bottle_type t ON t.id=bb.type_id WHERE bb.bill_id=? ORDER BY bb.id""",
+                        arrayOf(billId.toString())
+                    ).use { x ->
+                        while (x.moveToNext()) {
+                            bottles.put(
+                                JSONObject()
+                                    .put("type", x.getString(0))
+                                    .put("kind", x.getString(1))
+                                    .put("qty", x.getInt(2))
+                            )
+                        }
+                    }
+                    if (bottles.length() > 0) o.put("bottles", bottles)
                     arr.put(o)
                     tick("正在打包 ${label(BILLS)}")
                 }
@@ -625,6 +642,7 @@ object Backup {
                     db.delete("bill_item", null, null)
                     db.delete("empty_return", null, null)
                     db.delete("bill_extra", null, null)
+                    db.delete("bill_bottle", null, null)
                     db.delete("bill", null, null)
                 }
                 if (scope.contains(REPAYS) && replaceTypes.contains(REPAYS)) db.delete("repay", null, null)
@@ -637,6 +655,7 @@ object Backup {
                         db.delete("bill_item", null, null)
                         db.delete("empty_return", null, null)
                         db.delete("bill_extra", null, null)
+                        db.delete("bill_bottle", null, null)
                         db.delete("bill", null, null)
                     }
                     if (!(scope.contains(REPAYS) && replaceTypes.contains(REPAYS))) {
@@ -901,6 +920,20 @@ object Backup {
                                     put("name", xo.optString("name", "额外收费"))
                                     put("amount", amt)
                                     put("sort", k)
+                                })
+                            }
+                        }
+                        // 押出去 / 卖断的瓶：数量照原样记回来，库存才和对面一致
+                        o.optJSONArray("bottles")?.let { btls ->
+                            for (k in 0 until btls.length()) {
+                                val bo = btls.getJSONObject(k)
+                                val qty = bo.optInt("qty")
+                                if (qty <= 0) continue
+                                db.insert("bill_bottle", null, ContentValues().apply {
+                                    put("bill_id", billId)
+                                    put("type_id", typeId(bo.optString("type")))
+                                    put("kind", bo.optString("kind", "押瓶"))
+                                    put("qty", qty)
                                 })
                             }
                         }

@@ -439,6 +439,9 @@ fun CustomerDetailScreen(
                                     if (b.extra > 0.001) {
                                         Text("另收 ¥${money2(b.extra)}（管阀、配件这类）", fontSize = 10.5.sp, color = Violet)
                                     }
+                                    if (b.deposit.isNotBlank()) {
+                                        Text(b.deposit, fontSize = 10.5.sp, color = Violet)
+                                    }
                                     if (b.note.isNotBlank()) {
                                         Text(b.note, fontSize = 11.sp, color = Ink2)
                                     }

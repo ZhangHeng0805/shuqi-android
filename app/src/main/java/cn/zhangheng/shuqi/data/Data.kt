@@ -61,6 +61,18 @@ data class BillLine(val typeId: Long, val qty: Int, val price: Double) {
 /** 开单时另收的一笔，比如装管阀、上楼费、换减压阀，名称自己写、金额自己填 */
 data class BillExtra(val name: String, val amount: Double)
 
+/**
+ * 开单时顺手押出去 / 卖断的瓶。
+ * 两种情况店里都少一只满瓶，钱自己写在额外收费里，所以这里只有数量；
+ * 收回来的是押瓶（退押金时收瓶），卖断的不再收回，但两种都不算客户欠瓶。
+ */
+data class BillBottle(val typeId: Long, val kind: String, val qty: Int) {
+    companion object {
+        const val DEPOSIT = "押瓶"
+        const val SOLD = "卖瓶"
+    }
+}
+
 data class BillRow(
     val id: Long,
     val customerId: Long,
@@ -79,7 +91,9 @@ data class BillRow(
     /** 开单时随手写的备注，比如「6 楼没电梯」「下次带个转接头」 */
     val note: String = "",
     /** 这一单的额外收费（装管阀、上楼费这类）合计 */
-    val extra: Double = 0.0
+    val extra: Double = 0.0,
+    /** 这一单押出去 / 卖断的瓶，形如「押瓶 大瓶 1 只」，没有就是空 */
+    val deposit: String = ""
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
@@ -125,7 +139,9 @@ data class BillDetail(
     val lines: List<BillLine>,
     val returns: Map<Long, Int>,
     /** 另收的那几笔（装管阀之类），没有就是空表 */
-    val extras: List<BillExtra> = emptyList()
+    val extras: List<BillExtra> = emptyList(),
+    /** 这一单押出去 / 卖断的瓶，没有就是空表 */
+    val bottles: List<BillBottle> = emptyList()
 )
 
 data class StockLine(
@@ -310,7 +326,7 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 11) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -422,6 +438,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
                 unit_price REAL NOT NULL)"""
         )
         db.execSQL(BILL_EXTRA_SQL)
+        db.execSQL(BILL_BOTTLE_SQL)
         db.execSQL(
             """CREATE TABLE empty_return(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -532,6 +549,11 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
         if (oldVersion < 10) {
             db.execSQL("ALTER TABLE stock_adj ADD COLUMN amount REAL NOT NULL DEFAULT 0")
         }
+        // v11：开单时押瓶/卖瓶要跟着动库存，数量和单据绑在一起（改单、删单能一起回滚）
+        if (oldVersion < 11) {
+            db.execSQL(BILL_BOTTLE_SQL)
+            createIndexes(db)
+        }
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */
@@ -549,6 +571,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
             "CREATE INDEX IF NOT EXISTS idx_fill_ts ON fill(ts)",
             "CREATE INDEX IF NOT EXISTS idx_fillitem_fill ON fill_item(fill_id)",
             "CREATE INDEX IF NOT EXISTS idx_adj_ts ON stock_adj(ts)",
+            "CREATE INDEX IF NOT EXISTS idx_bb_bill ON bill_bottle(bill_id)",
+            "CREATE INDEX IF NOT EXISTS idx_bb_type ON bill_bottle(type_id)",
             "CREATE INDEX IF NOT EXISTS idx_cashout_day ON cash_out(day, ts)"
         ).forEach {
             try {
@@ -633,5 +657,14 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 10) {
                 name TEXT NOT NULL DEFAULT '',
                 amount REAL NOT NULL DEFAULT 0,
                 sort INTEGER NOT NULL DEFAULT 0)"""
+
+        /** 开单时押出去 / 卖断的瓶：kind 是「押瓶」或「卖瓶」，数量只记正数 */
+        internal const val BILL_BOTTLE_SQL =
+            """CREATE TABLE IF NOT EXISTS bill_bottle(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bill_id INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                kind TEXT NOT NULL DEFAULT '押瓶',
+                qty INTEGER NOT NULL DEFAULT 0)"""
     }
 }
