@@ -69,6 +69,7 @@
 ```
 app/src/main/java/cn/zhangheng/shuqi/
 ├── MainActivity.kt          入口（权限、来电监听注册）
+├── ShuqiApp.kt              Application：进程一起来就初始化数据库（避免首帧前 NPE）
 ├── data/
 │   ├── Data.kt              数据类 + SQLiteOpenHelper（建表、种子瓶种：大瓶 15kg 95/68、小瓶 5kg 45/32）
 │   ├── Repo.kt              所有 SQL：库存结存、客户欠款欠瓶、开单、充气、日报、记账单
