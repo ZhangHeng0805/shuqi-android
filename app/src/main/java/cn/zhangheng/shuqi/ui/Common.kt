@@ -3,6 +3,7 @@ package cn.zhangheng.shuqi.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -438,10 +439,14 @@ fun ReportTab(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Blue else Color(0xFFF3F5F9))
+            .clip(shape)
+            // 分段控件：选中的实心蓝，没选中的白底加一圈描边。
+            // 原来未选中是浅灰 #F3F5F9，在白色底上看着像禁用。
+            .background(if (selected) Blue else Color.White)
+            .then(if (selected) Modifier else Modifier.border(0.9.dp, Color(0xFFD8DEE9), shape))
             .clickable { onClick() }
             .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center

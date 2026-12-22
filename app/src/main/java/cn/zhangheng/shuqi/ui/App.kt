@@ -1,6 +1,11 @@
 package cn.zhangheng.shuqi.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -307,11 +312,22 @@ fun App() {
                     )
                 )
         ) {
+            // 换页给一层淡入淡出，别硬切。只动透明度，不做位移/缩放：
+            // 各页都有自己的滚动位置和输入焦点，位移动画会让人误以为内容错位。
             // 只按路由重建页面：以前 rev 也在 key 里，保存一次就把整页连输入、滚动、
             // 地图实例全拆了重建，点一下就是一次明显掉帧
-            key(route) {
-                when (val r = route) {
-                    is Route.Home -> HomeScreen(go, homeUi)
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(180, delayMillis = 30)) togetherWith
+                        fadeOut(animationSpec = tween(140))
+                },
+                label = "page",
+                modifier = Modifier.fillMaxSize()
+            ) { target ->
+                key(target) {
+                    when (val r = target) {
+                        is Route.Home -> HomeScreen(go, homeUi)
 
                     is Route.Customers -> CustomersScreen(
                         pickMode = false,
@@ -409,6 +425,7 @@ fun App() {
                         onBack = { back() }
                     )
                 }
+            }
             }
         }
         if (showTabs) {

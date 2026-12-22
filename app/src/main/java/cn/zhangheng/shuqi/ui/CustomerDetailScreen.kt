@@ -299,33 +299,38 @@ fun CustomerDetailScreen(
                 ) { Text("收回空瓶") }
             }
 
-            // 收款按钮上方先亮一下欠多少，点之前心里有数
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    if (c.debt > 0.001) "还欠 ¥${money2(c.debt)}" else "没有欠款",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (c.debt > 0.001) Warn else Ok
-                )
-                if (c.debt > 0.001) {
-                    Text("点「收款」记一笔", fontSize = 11.sp, color = Sub)
+            // 欠多少 + 两个动作合成一块：原来那行字孤零零飘在按钮上方，
+            // 既不像标题也不像内容，上下都空一截，看着散
+            CardBox(pad = 12.dp) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (c.debt > 0.001) "还欠 ¥${money2(c.debt)}" else "没有欠款",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (c.debt > 0.001) Warn else Ok,
+                        style = TNUM
+                    )
+                    if (c.debt > 0.001) {
+                        Text("点「收款」记一笔", fontSize = 11.sp, color = Sub)
+                    }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                androidx.compose.material3.Button(
-                    onClick = { onNav(Route.Bill(customerId)) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("开单记账") }
-                androidx.compose.material3.OutlinedButton(
-                    onClick = { repay = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) { Text("收款") }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.Button(
+                        onClick = { onNav(Route.Bill(customerId)) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("开单记账") }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { repay = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("收款") }
+                }
             }
 
             // ---- 三类记录：开单 / 收款 / 退瓶，标签并列 + 日期检索 ----

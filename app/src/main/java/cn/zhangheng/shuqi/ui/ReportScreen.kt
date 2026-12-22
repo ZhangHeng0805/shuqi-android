@@ -228,8 +228,9 @@ fun ReportScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(Color.White)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                // 浅灰底把白底未选中项衬出来，不然白底白页看不出是控件
+                .background(Color(0xFFF6F8FB))
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ReportTab("概览", "", tab == "概览", Modifier.weight(1f)) { tab = "概览" }
