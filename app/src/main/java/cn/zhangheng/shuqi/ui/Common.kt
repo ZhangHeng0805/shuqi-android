@@ -573,3 +573,19 @@ fun BackToTopButton(scroll: LazyListState, modifier: Modifier = Modifier, thresh
         Text("顶部", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
 }
+
+/** 「还有 N 条更早的」：长记录分批渲染，点一下再放开 40 条，别让首帧一次组合几百行 */
+@Composable
+fun MoreRow(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .clickable { onClick() }
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 12.sp, color = Blue, fontWeight = FontWeight.Medium)
+    }
+}

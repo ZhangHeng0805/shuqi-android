@@ -1179,6 +1179,11 @@ fun CustomerDetailScreen(
     // 三类记录的标签 + 日期检索
     var detTab by custDetailUi.tab
     var detDate by custDetailUi.dateFilter
+    // 老客户可能积几百单，一次性全组合出来会把「点进详情」的第一帧拖慢，
+    // 先各渲染最近 40 条，还想往前看再点一次
+    var billLimit by remember { mutableStateOf(40) }
+    var payLimit by remember { mutableStateOf(40) }
+    var retLimit by remember { mutableStateOf(40) }
     var detFrom by custDetailUi.dayFrom
     var detTo by custDetailUi.dayTo
     var pickWhich by remember { mutableStateOf(0) }
@@ -1480,7 +1485,7 @@ fun CustomerDetailScreen(
                         color = Sub
                     )
                 }
-                billsIn.forEach { b ->
+                billsIn.take(billLimit).forEach { b ->
                     SwipeDelete(onDelete = { delBill = b.id }) {
                         CardBox(onClick = { onNav(Route.Bill(customerId, b.id)) }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1510,6 +1515,9 @@ fun CustomerDetailScreen(
                         }
                     }
                 }
+                if (billsIn.size > billLimit) {
+                    MoreRow("还有 ${billsIn.size - billLimit} 单更早的") { billLimit += 40 }
+                }
                 if (billsIn.isNotEmpty()) {
                     Hint("点单子可以改，改完金额和欠款会重算；左滑删除整单。")
                 }
@@ -1528,7 +1536,7 @@ fun CustomerDetailScreen(
                         color = Sub
                     )
                 }
-                paysIn.forEach { p ->
+                paysIn.take(payLimit).forEach { p ->
                     SwipeDelete(onDelete = { delPay = p.id }) {
                         CardBox {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1555,6 +1563,9 @@ fun CustomerDetailScreen(
                         }
                     }
                 }
+                if (paysIn.size > payLimit) {
+                    MoreRow("还有 ${paysIn.size - payLimit} 笔更早的") { payLimit += 40 }
+                }
             }
 
             if (detTab == "退瓶") {
@@ -1574,7 +1585,7 @@ fun CustomerDetailScreen(
                         color = Sub
                     )
                 }
-                retsIn.forEach { r ->
+                retsIn.take(retLimit).forEach { r ->
                     SwipeDelete(onDelete = { delRet = r.id }) {
                         CardBox {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1596,6 +1607,9 @@ fun CustomerDetailScreen(
                             }
                         }
                     }
+                }
+                if (retsIn.size > retLimit) {
+                    MoreRow("还有 ${retsIn.size - retLimit} 笔更早的") { retLimit += 40 }
                 }
             }
             Spacer(Modifier.height(72.dp))
