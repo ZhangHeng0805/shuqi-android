@@ -2,12 +2,14 @@ package cn.zhangheng.shuqi.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -105,6 +107,78 @@ private fun saveRecs(prefs: SharedPreferences, list: List<ExportRec>) {
 }
 
 /**
+ * 在文件管理器里打开备份所在的位置。
+ *
+ * Android 没有「选中某个文件」的标准 Intent，能做的是让系统「文件」直接进到
+ * 下载/送气助手 这个目录；进不去就退一步，把这份文件本身交给系统打开，
+ * 文件管理器/查看器自己会停在它所在的地方。
+ *
+ * @return 是否成功起了界面（没有可用应用时返回 false，由调用方提示）
+ */
+private fun revealBackup(ctx: Context, uri: String, path: String): Boolean {
+    // 1) MediaStore 导出的都在这儿：让系统「文件」直接进 Download/送气助手
+    if (!path.startsWith("/")) {
+        val dir = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:${Environment.DIRECTORY_DOWNLOADS}/送气助手"
+        )
+        // 显式点系统「文件」，否则系统看有好几个能处理的，会先弹一层「打开方式」让人挑
+        val explicit = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(dir, DocumentsContract.Document.MIME_TYPE_DIR)
+            component = ComponentName(
+                "com.android.documentsui",
+                "com.android.documentsui.files.FilesActivity"
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (startQuietly(ctx, explicit)) return true
+        // 换过机型的 ROM 里「文件」包名不同，退回按目录类型挑应用
+        val byMime = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(dir, DocumentsContract.Document.MIME_TYPE_DIR)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (startQuietly(ctx, byMime)) return true
+    }
+    // 2) 退一步：直接打开这份文件（json 没应用就按任意类型再试一次）
+    val u = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
+    for (mime in listOf("application/json", "*/*")) {
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(u, mime)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (startQuietly(ctx, i)) return true
+    }
+    return false
+}
+
+private fun startQuietly(ctx: Context, i: Intent): Boolean = try {
+    ctx.startActivity(i)
+    true
+} catch (e: Exception) {
+    false
+}
+
+/**
+ * 删掉备份文件本身。
+ * @return null 表示删掉了（或本来就不在了），否则是给用户看的原因
+ */
+private fun deleteBackupFile(ctx: Context, r: ExportRec): String? {
+    // 写不进公共目录时退到了应用私有目录，path 记的是绝对路径
+    if (r.path.startsWith("/")) {
+        val f = File(r.path)
+        if (!f.exists()) return null
+        return if (f.delete()) null else "这个文件删不掉：${f.absolutePath}"
+    }
+    val u = runCatching { Uri.parse(r.uri) }.getOrNull() ?: return "这条记录没有文件地址"
+    return try {
+        val n = ctx.contentResolver.delete(u, null, null)
+        if (n > 0) null else "系统那边没删掉，可能文件已经被人挪走了"
+    } catch (e: Exception) {
+        "删不掉：${e.message ?: e.javaClass.simpleName}"
+    }
+}
+
+/**
  * 把备份写到手机公共的「下载/送气助手」目录（Android 10+ 走 MediaStore，免存储权限）。
  * 返回 uri 和给人看的位置，写不进去就给空串，用应用内文件兜底。
  */
@@ -146,6 +220,8 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     // 导出/导入的进度：几万条时序列化和逐条写入都要十几秒，得让人看见在动
     var taskProg by remember { mutableStateOf<TaskProgress?>(null) }
     val taskBridge = remember { progressBridge { taskProg = it } }
+    // 要删哪一条导出记录（弹一次确认，删的是磁盘上的备份文件）
+    var askDelete by remember { mutableStateOf<ExportRec?>(null) }
 
     fun toggle(k: String) {
         if (picked.contains(k)) picked.remove(k) else picked.add(k)
@@ -327,6 +403,23 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         msg = "位置已复制：$text"
     }
 
+    /** 在系统「文件」里找这份备份；找不到就退成打开文件，再不行把位置复制给人 */
+    fun openInFiles(r: ExportRec) {
+        if (!revealBackup(ctx, r.uri, r.path)) {
+            copyPath(r.path)
+            msg = "这台手机没有能定位到文件的应用，位置已经复制，可以到文件管理器里粘一下"
+        }
+    }
+
+    /** 删除备份文件 + 这条记录。文件已经被挪走的，只清记录 */
+    fun doDelete(r: ExportRec) {
+        askDelete = null
+        val err = deleteBackupFile(ctx, r)
+        recs.remove(r)
+        saveRecs(prefs, recs)
+        msg = err ?: "已删除备份文件：${r.name}"
+    }
+
     Column(Modifier.fillMaxSize()) {
         AppBar(
             title = "备份与同步",
@@ -450,13 +543,15 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { copyPath(r.path) }
+                                .clickable { openInFiles(r) }
                                 .padding(vertical = 2.dp)
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallChip3("在文件里打开") { openInFiles(r) }
                             SmallChip3("复制位置") { copyPath(r.path) }
                             SmallChip3("再发一次") { share(r) }
+                            SmallChip3("删除", Danger, DangerSoft) { askDelete = r }
                         }
                     }
                 }
@@ -590,6 +685,34 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
         )
     }
 
+    // 删备份文件：文件在磁盘上，删了就没了，先问一句
+    val del = askDelete
+    if (del != null) {
+        AlertDialog(
+            onDismissRequest = { askDelete = null },
+            title = { Text("删掉这份备份？", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(del.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "手机上的这个文件会一起删掉，这条导出记录也清掉。删了找不回来，" +
+                            "要留底就先「再发一次」给自己。",
+                        fontSize = 12.sp,
+                        color = Ink2,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { doDelete(del) }) { Text("删除", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDelete = null }) { Text("取消") }
+            }
+        )
+    }
+
     // 导出时设口令：留空就是不加密
     if (exportPass != null) {
         var p1 by remember { mutableStateOf("") }
@@ -686,14 +809,19 @@ private fun fileSize(n: Long): String = when {
 }
 
 @Composable
-private fun SmallChip3(text: String, onClick: () -> Unit) {
+private fun SmallChip3(
+    text: String,
+    color: Color = Blue,
+    bg: Color = BlueSoft,
+    onClick: () -> Unit
+) {
     Text(
         text,
         fontSize = 11.sp,
-        color = Blue,
+        color = color,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(BlueSoft)
+            .background(bg)
             .clickable { onClick() }
             .padding(horizontal = 9.dp, vertical = 5.dp)
     )
