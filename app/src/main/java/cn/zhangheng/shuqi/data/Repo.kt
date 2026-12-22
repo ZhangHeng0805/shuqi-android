@@ -221,6 +221,119 @@ object Repo {
         out
     }
 
+    /**
+     * 每种瓶每天的结存。跟 [dailyStock] 用的是同一批天、同一个倒推口径，
+     * 只是把进销按瓶种拆开再倒推一遍，所以每种瓶加起来必然等于总量那一行。
+     *
+     * 报表「库存」页要显示「5kg 满 12、15kg 满 17」时用这个。
+     * 4 条聚合 SQL 一次扫完并按天分好桶，结果进缓存，来回切标签不会重算。
+     */
+    fun dailyStockByType(): List<TypeStockDays> = memo("dailyType") {
+        val days = dailyStock().map { it.dayStart }
+        val cur = stock()
+        // typeId -> (天零点 -> [满 delta, 空 delta, 欠瓶 delta])
+        val delta = HashMap<Long, HashMap<Long, IntArray>>()
+
+        fun add(typeId: Long, day: Long, df: Int, de: Int, da: Int) {
+            if (df == 0 && de == 0 && da == 0) return
+            val m = delta.getOrPut(typeId) { HashMap() }
+            val acc = m[day]
+            if (acc == null) m[day] = intArrayOf(df, de, da) else {
+                acc[0] += df; acc[1] += de; acc[2] += da
+            }
+        }
+
+        // 天口径跟 dayStartOf 完全一致（本地时区零点）。SQL 已按 ts 排序，
+        // 相邻行基本都在同一天，所以只有跨天时才动一次 Calendar —— 5 万单也就一千来次
+        val cal = Calendar.getInstance()
+        var lastTs = -1L
+        var lastDay = 0L
+
+        fun dayOf(ts: Long): Long {
+            if (lastTs >= 0 && ts >= lastDay && ts < lastDay + DAY_MS) return lastDay
+            cal.timeInMillis = ts
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            lastTs = ts
+            lastDay = cal.timeInMillis
+            return lastDay
+        }
+
+        // 卖出：满瓶少了、欠瓶多了
+        r().rawQuery(
+            """SELECT bi.type_id, b.ts, SUM(bi.qty) FROM bill_item bi JOIN bill b ON b.id=bi.bill_id
+               GROUP BY b.ts, bi.type_id ORDER BY b.ts, bi.type_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val qty = c.getInt(2)
+                if (qty == 0) continue
+                val day = dayOf(c.getLong(1))
+                add(c.getLong(0), day, -qty, 0, qty)
+            }
+        }
+        // 充气：灌满的进库、空瓶拉去气站
+        r().rawQuery(
+            """SELECT fi.type_id, f.ts, SUM(fi.qty_in), SUM(fi.qty_out)
+               FROM fill_item fi JOIN fill f ON f.id=fi.fill_id
+               GROUP BY f.ts, fi.type_id ORDER BY f.ts, fi.type_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val i = c.getInt(2)
+                val o = c.getInt(3)
+                if (i == 0 && o == 0) continue
+                add(c.getLong(0), dayOf(c.getLong(1)), i, -o, 0)
+            }
+        }
+        // 退空瓶：空瓶回到店里，客户欠瓶减掉
+        r().rawQuery(
+            """SELECT type_id, ts, SUM(qty) FROM empty_return
+               GROUP BY ts, type_id ORDER BY ts, type_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val qty = c.getInt(2)
+                if (qty == 0) continue
+                add(c.getLong(0), dayOf(c.getLong(1)), 0, qty, -qty)
+            }
+        }
+        // 新增 / 报废
+        r().rawQuery(
+            """SELECT type_id, ts, SUM(full_delta), SUM(empty_delta) FROM stock_adj
+               GROUP BY ts, type_id ORDER BY ts, type_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val f = c.getInt(2)
+                val e = c.getInt(3)
+                if (f == 0 && e == 0) continue
+                add(c.getLong(0), dayOf(c.getLong(1)), f, e, 0)
+            }
+        }
+
+        val out = ArrayList<TypeStockDays>(cur.size)
+        cur.forEach { s ->
+            var full = s.full
+            var empty = s.empty
+            var at = s.atCustomer
+            val td = delta[s.type.id]
+            val byDay = HashMap<Long, StockDay>(days.size * 2)
+            days.forEach { day ->
+                byDay[day] = StockDay(day, full, empty, at)
+                // 再往前一天 = 今天这组数减掉今天发生的进出（跟 dailyStock 一模一样）
+                val d = td?.get(day)
+                if (d != null) {
+                    full -= d[0]; empty -= d[1]; at -= d[2]
+                }
+            }
+            out += TypeStockDays(s.type, byDay)
+        }
+        out
+    }
+
     fun opening(typeId: Long): Pair<Int, Int> {        r().rawQuery("SELECT full_qty,empty_qty FROM opening WHERE type_id=?", arrayOf(typeId.toString()))
             .use { c -> if (c.moveToFirst()) return c.int("full_qty") to c.int("empty_qty") }
         return 0 to 0

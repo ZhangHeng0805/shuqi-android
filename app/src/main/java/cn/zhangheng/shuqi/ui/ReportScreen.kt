@@ -42,6 +42,7 @@ import cn.zhangheng.shuqi.data.Repo
 import cn.zhangheng.shuqi.data.StockAdj
 import cn.zhangheng.shuqi.data.StockLine
 import cn.zhangheng.shuqi.data.TrendPoint
+import cn.zhangheng.shuqi.data.TypeStockDays
 
 // ---------------- 日报 ----------------
 
@@ -113,6 +114,18 @@ private fun loadReportBase(from: Long, to: Long, rankDays: Int) = ReportBase(
     stock = Repo.stock(),
     rank = Repo.rank(rankDays)
 )
+
+/** 把某天各瓶种的结存拼成一行：「5kg 满12 空8 欠0　15kg 满17 空11 欠0」 */
+private fun typeStockLine(list: List<TypeStockDays>, day: Long): String = buildString {
+    list.forEach { t ->
+        val s = t.on(day) ?: return@forEach
+        if (isNotEmpty()) append("　")
+        append(t.type.name)
+            .append(" 满").append(s.full)
+            .append(" 空").append(s.empty)
+            .append(" 欠").append(s.atCustomer)
+    }
+}
 
 @Composable
 fun ReportScreen(
@@ -409,11 +422,38 @@ fun ReportScreen(
             }
 
             if (tab == "库存") {
+            // 瓶种多于一种时才算每种瓶各有多少；单瓶种时合计本身就是那个数，不用重复
+            val byType = if (stockNow.size > 1) {
+                query(rev, DataRev.v) { Repo.dailyStockByType() } ?: emptyList()
+            } else {
+                emptyList()
+            }
             CardBox {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     KV("满瓶合计", "${stockNow.sumOf { it.full }}", Blue)
                     KV("空瓶待充", "${stockNow.sumOf { it.empty }}", Ink2)
                     KV("客户欠瓶", "${stockNow.sumOf { it.atCustomer }}", Violet)
+                }
+                // 合计下面按瓶种拆开，一眼看出哪种瓶占了多数
+                if (stockNow.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Divider()
+                    Spacer(Modifier.height(2.dp))
+                    stockNow.forEach { s ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(s.type.name, fontSize = 11.sp, color = Sub, modifier = Modifier.weight(1f))
+                            Text("满 ${s.full}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Blue)
+                            Spacer(Modifier.width(10.dp))
+                            Text("空 ${s.empty}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Ink2)
+                            Spacer(Modifier.width(10.dp))
+                            Text("欠 ${s.atCustomer}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Violet)
+                        }
+                    }
                 }
             }
             // 每天收工时的瓶数：今天实时，往前按当天的进出倒推，一直推到有记录的第一天
@@ -486,6 +526,14 @@ fun ReportScreen(
                                 Text("欠瓶", fontSize = 9.5.sp, color = Sub)
                                 Text("${d.atCustomer}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Violet)
                             }
+                        }
+                    }
+                    // 当天再按瓶种拆一行，合计跟上面三个数能对上
+                    if (byType.isNotEmpty()) {
+                        val mix = typeStockLine(byType, d.dayStart)
+                        if (mix.isNotBlank()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(mix, fontSize = 9.5.sp, color = Sub, lineHeight = 14.sp)
                         }
                     }
                 }

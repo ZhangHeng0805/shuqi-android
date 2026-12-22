@@ -145,6 +145,15 @@ data class StockDay(
     val atCustomer: Int
 )
 
+/** 某一种瓶每天的结存，报表里按瓶种拆开看用 */
+data class TypeStockDays(
+    val type: BottleType,
+    /** 天零点 → 那天的结存；跟 [StockDay] 的天一一对应 */
+    val byDay: Map<Long, StockDay>
+) {
+    fun on(dayStart: Long): StockDay? = byDay[dayStart]
+}
+
 data class DayReport(
     val billCount: Int = 0,
     val saleTotal: Double = 0.0,
