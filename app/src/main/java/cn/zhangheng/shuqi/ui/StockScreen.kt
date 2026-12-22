@@ -303,6 +303,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     val mk = moveKind
     if (mk != null) {
         var type by remember(mk) { mutableStateOf(stock.firstOrNull()?.type) }
+        // 动的是满瓶还是空瓶：买瓶默认满瓶，退瓶默认空瓶，押瓶/卖瓶默认满瓶，都能改
+        var onFull by remember(mk) { mutableStateOf(mk != "退瓶") }
         var qty by remember(mk) { mutableStateOf("") }
         var amt by remember(mk) { mutableStateOf("") }
         var note by remember(mk) { mutableStateOf("") }
@@ -310,30 +312,29 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
         val a = amt.toDoubleOrNull() ?: 0.0
         val inStock = mk == "买瓶" || mk == "退瓶"
         val cur = stock.firstOrNull { it.type.id == type?.id }
-        // 押瓶、卖瓶是把满瓶给出去，最多只能给到现有的满瓶数
-        val short = !inStock && cur != null && q > cur.full
-        val afterFull = when {
-            cur == null -> 0
-            mk == "买瓶" -> cur.full + q
-            mk == "押瓶" || mk == "卖瓶" -> cur.full - q
-            else -> cur.full
-        }
-        val afterEmpty = when {
-            cur == null -> 0
-            mk == "退瓶" -> cur.empty + q
-            else -> cur.empty
-        }
+        // 扣库存时只能扣到现有的那一类：满瓶扣空瓶、空瓶扣满瓶都会扣成负数
+        val short = !inStock && cur != null && q > (if (onFull) cur.full else cur.empty)
+        val fullD = if (q == 0 || !onFull) 0 else if (inStock) q else -q
+        val emptyD = if (q == 0 || onFull) 0 else if (inStock) q else -q
+        val afterFull = (cur?.full ?: 0) + fullD
+        val afterEmpty = (cur?.empty ?: 0) + emptyD
         AlertDialog(
             onDismissRequest = { moveKind = null },
             title = { Text(mk, fontSize = 16.sp) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        when (mk) {
-                            "买瓶" -> "从气站买回满瓶，满瓶库存加上去，钱花出去。"
-                            "退瓶" -> "把空瓶退给气站 / 客户把瓶退回来，空瓶库存加上去，押金退出去。"
-                            "押瓶" -> "客户押钱拿走满瓶，满瓶库存减下去，押金收进来。"
-                            else -> "客户直接买走满瓶，满瓶库存减下去，钱收进来。"
+                        run {
+                            val kindWord = if (onFull) "满瓶" else "空瓶"
+                            val moveWord = if (inStock) "加上去" else "减下去"
+                            val moneyWord = if (inStock) "钱花出去" else "钱收进来"
+                            val scene = when (mk) {
+                                "买瓶" -> "从气站买瓶回来"
+                                "退瓶" -> "客户把瓶退回来，或者退给气站"
+                                "押瓶" -> "客户押钱拿走瓶"
+                                else -> "客户直接买走瓶"
+                            }
+                            "$scene。这次动的是$kindWord，${kindWord}库存$moveWord，$moneyWord。"
                         },
                         fontSize = 11.5.sp,
                         color = Sub
@@ -354,6 +355,27 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                                     .padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // 满瓶还是空瓶：默认按各动作的常规走法，想改就点一下
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("动的是", fontSize = 11.sp, color = Sub)
+                        Spacer(Modifier.width(8.dp))
+                        listOf(true, false).forEach { f ->
+                            val on = f == onFull
+                            Text(
+                                if (f) "满瓶" else "空瓶",
+                                fontSize = 12.sp,
+                                color = if (on) Color.White else Ink2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (on) Blue else Color(0xFFF4F6FA))
+                                    .clickable { onFull = f }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("库存按这个增减", fontSize = 10.5.sp, color = Sub)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -392,14 +414,18 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                     if (cur != null && q > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "满瓶 ${cur.full} → $afterFull　　空瓶 ${cur.empty} → $afterEmpty",
+                            if (onFull) "满瓶 ${cur.full} → $afterFull" else "空瓶 ${cur.empty} → $afterEmpty",
                             fontSize = 11.5.sp,
                             color = if (short) Danger else Ink2
                         )
                     }
                     if (short) {
                         Spacer(Modifier.height(4.dp))
-                        Text("满瓶不够给，先核对一下数量。", fontSize = 11.5.sp, color = Danger)
+                        Text(
+                            if (onFull) "满瓶不够扣，先核对一下数量。" else "空瓶不够扣，先核对一下数量。",
+                            fontSize = 11.5.sp,
+                            color = Danger
+                        )
                     }
                 }
             },
@@ -407,11 +433,6 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                 TextButton(onClick = {
                     val t = type
                     if (t != null && q > 0 && !short) {
-                        val (fullD, emptyD) = when (mk) {
-                            "买瓶" -> q to 0
-                            "退瓶" -> 0 to q
-                            else -> -q to 0
-                        }
                         Repo.stockAdjust(t.id, fullD, emptyD, mk, note.trim(), a)
                         moveKind = null
                         rev++

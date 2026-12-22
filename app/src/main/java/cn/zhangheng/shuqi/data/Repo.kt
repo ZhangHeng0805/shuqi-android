@@ -426,12 +426,14 @@ object Repo {
                 val kind = c.getString(0)
                 val full = c.getInt(1)
                 val empty = c.getInt(2)
+                // 一条记录只会动满瓶或空瓶其中一类，两类相加就是这条的数量（加库存为正、减库存为负）
+                val delta = full + empty
                 val amt = c.getDouble(3)
                 when (kind) {
-                    "买瓶" -> { buyQ += full; buyA += amt }
-                    "退瓶" -> { backQ += empty; backA += amt }
-                    "押瓶" -> { depQ += -full; depA += amt }
-                    "卖瓶" -> { sellQ += -full; sellA += amt }
+                    "买瓶" -> { buyQ += delta; buyA += amt }
+                    "退瓶" -> { backQ += delta; backA += amt }
+                    "押瓶" -> { depQ += -delta; depA += amt }
+                    "卖瓶" -> { sellQ += -delta; sellA += amt }
                 }
             }
         }
