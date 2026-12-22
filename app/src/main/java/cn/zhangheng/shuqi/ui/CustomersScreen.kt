@@ -305,8 +305,8 @@ private fun CustomerRow(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    // 三行分三个层级：店名最重、电话次之、备注最轻且带一根竖线，
-                    // 原来电话和备注都是 11sp 同一档灰，读起来像两行并列的正文
+                    // 两层就够：店名一行，电话和备注拼在第二行。
+                    // 电话、备注各占一行的话卡片会被顶到三行高，一屏看不了几户
                     Text(
                         c.name,
                         fontSize = 14.5.sp,
@@ -315,44 +315,50 @@ private fun CustomerRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (c.phone.isNotBlank()) {
-                        Text(
-                            c.phone,
-                            fontSize = 11.5.sp,
-                            color = Ink2,
-                            style = TNUM,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                    // 备注里常写着门牌、口味、赊账习惯，带一行省得每次都点进去看；
-                    // 只给一行，长了省略号收掉。
-                    // 左边那根竖线直接画在文字自己身上：高度跟着这一行的实际高度走，
-                    // 用固定高度的 Box 排，字号或行高一变就会跟文字错开半格
-                    if (c.note.isNotBlank()) {
-                        val bar = Blue.copy(alpha = 0.35f)
-                        Text(
-                            c.note,
-                            fontSize = 11.sp,
-                            color = Sub,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(top = 4.dp, start = 9.dp)
-                                .drawBehind {
-                                    val bw = 1.8.dp.toPx()
-                                    // 上下各内缩一点，正好压在这一行汉字的墨迹上：
-                                    // 缩多了线会显得比字短、比字高，看着就像没对齐
-                                    val inset = 1.2.dp.toPx()
-                                    drawRoundRect(
-                                        color = bar,
-                                        topLeft = Offset(-9.dp.toPx(), inset),
-                                        size = Size(bw, (size.height - inset * 2).coerceAtLeast(bw)),
-                                        cornerRadius = CornerRadius(bw / 2f, bw / 2f)
-                                    )
-                                }
-                        )
+                    if (c.phone.isNotBlank() || c.note.isNotBlank()) {
+                        Row(
+                            Modifier.padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (c.phone.isNotBlank()) {
+                                Text(
+                                    c.phone,
+                                    fontSize = 11.5.sp,
+                                    color = Ink2,
+                                    style = TNUM,
+                                    maxLines = 1
+                                )
+                            }
+                            // 备注里常写着门牌、口味、赊账习惯，带一行省得每次都点进去看；
+                            // 跟电话挤在一起，宽度不够就省略号收掉。
+                            // 竖线直接画在文字自己身上，高度跟着这一行实际高度走
+                            if (c.note.isNotBlank()) {
+                                if (c.phone.isNotBlank()) Spacer(Modifier.width(6.dp))
+                                val bar = Blue.copy(alpha = 0.35f)
+                                Text(
+                                    c.note,
+                                    fontSize = 11.sp,
+                                    color = Sub,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .padding(start = 9.dp)
+                                        .drawBehind {
+                                            val bw = 1.8.dp.toPx()
+                                            // 上下各内缩一点，正好压在这一行汉字的墨迹上：
+                                            // 缩多了线会显得比字短、比字高，看着就像没对齐
+                                            val inset = 1.2.dp.toPx()
+                                            drawRoundRect(
+                                                color = bar,
+                                                topLeft = Offset(-9.dp.toPx(), inset),
+                                                size = Size(bw, (size.height - inset * 2).coerceAtLeast(bw)),
+                                                cornerRadius = CornerRadius(bw / 2f, bw / 2f)
+                                            )
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
