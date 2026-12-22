@@ -94,6 +94,7 @@ fun CustomersScreen(
                 value = q,
                 onValueChange = { q = it },
                 placeholder = { Text("搜名字 / 电话 / 地址 / 备注", fontSize = 13.sp) },
+                trailingIcon = { ClearTrailing(q) { q = "" } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()

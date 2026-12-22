@@ -358,6 +358,7 @@ fun CashScreen(onBack: () -> Unit) {
                 value = kw,
                 onValueChange = { kw = it },
                 placeholder = { Text("搜备注或金额，例如「加油」「300」", fontSize = 13.sp) },
+                trailingIcon = { ClearTrailing(kw) { kw = "" } },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()

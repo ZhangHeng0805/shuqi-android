@@ -409,23 +409,27 @@ fun MapPickerScreen(
                         placeholder = { Text("搜小区 / 村 / 店名", fontSize = 13.sp, color = Sub) },
                         leadingIcon = { Text("🔍", fontSize = 14.sp) },
                         trailingIcon = {
-                            if (searching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Blue
-                                )
-                            } else {
-                                Text(
-                                    "搜索",
-                                    fontSize = 13.sp,
-                                    color = Blue,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .clickable { search() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                            // 搜索中只转圈；平时右边是「清空 + 搜索」，清空按不到就白占地方，有字才出现
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (searching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Blue
+                                    )
+                                } else {
+                                    ClearTrailing(keyword) { keyword = "" }
+                                    Text(
+                                        "搜索",
+                                        fontSize = 13.sp,
+                                        color = Blue,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .clickable { search() }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         },
                         singleLine = true,

@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,6 +207,27 @@ fun SectionTitle(title: String, right: String? = null, onRight: (() -> Unit)? = 
             )
         }
     }
+}
+
+/**
+ * 搜索框右边的清空按钮：有字才出现，点一下把搜索词抹掉。
+ * 长按着删字太麻烦，尤其搜了电话、金额这种一长串的。
+ */
+@Composable
+fun ClearTrailing(value: String, onClear: () -> Unit) {
+    if (value.isEmpty()) return
+    Text(
+        "✕",
+        fontSize = 11.sp,
+        color = Sub,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .padding(end = 8.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFFE9EDF4))
+            .clickable { onClear() }
+            .padding(horizontal = 7.dp, vertical = 4.dp)
+    )
 }
 
 /**
@@ -579,6 +602,13 @@ fun Hint(text: String, color: Color = Warn, bg: Color = WarnSoft) {
 }
 
 /**
+ * 键盘弹起来了没有。
+ * 浮动按钮（回顶部之类）压在底部，键盘一弹就被顶上来盖住搜索框右边的清空按钮，那时候要收起来。
+ */
+@Composable
+private fun imeOpened(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+/**
  * 页面滑长了，右下角浮出一个「回顶部」。
  * 放在 Box 里用，自己给 modifier 里的 align(BottomEnd)：
  *   Box { 内容 ; BackToTopButton(sc, Modifier.align(Alignment.BottomEnd)) }
@@ -589,7 +619,7 @@ fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshol
     // scope 会被取消，正在跑的回顶动画就停在半路（到不了第一条）。
     val scope = rememberCoroutineScope()
     var going by remember { mutableStateOf(false) }
-    if (!going && scroll.value <= threshold) return
+    if (!going && (scroll.value <= threshold || imeOpened())) return
     Row(
         modifier
             .clip(RoundedCornerShape(22.dp))
@@ -620,7 +650,7 @@ fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshol
 fun BackToTopButton(scroll: LazyListState, modifier: Modifier = Modifier, threshold: Int = 3) {
     val scope = rememberCoroutineScope()
     var going by remember { mutableStateOf(false) }
-    if (!going && scroll.firstVisibleItemIndex <= threshold) return
+    if (!going && (scroll.firstVisibleItemIndex <= threshold || imeOpened())) return
     Row(
         modifier
             .clip(RoundedCornerShape(22.dp))
