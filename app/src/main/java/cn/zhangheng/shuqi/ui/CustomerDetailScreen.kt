@@ -52,6 +52,8 @@ import cn.zhangheng.shuqi.util.Loc
 class CustDetailUi {
     val tab = mutableStateOf("开单")
     val dateFilter = mutableStateOf("全部时间")
+    /** 开单标签里的结清筛选：全部 / 未结清 / 已结清 */
+    val paidFilter = mutableStateOf("全部")
     val dayFrom = mutableStateOf<Long?>(null)
     val dayTo = mutableStateOf<Long?>(null)
 }
@@ -103,6 +105,7 @@ fun CustomerDetailScreen(
     // 三类记录的标签 + 日期检索
     var detTab by custDetailUi.tab
     var detDate by custDetailUi.dateFilter
+    var detPaid by custDetailUi.paidFilter
     // 老客户可能积几百单，一次性全组合出来会把「点进详情」的第一帧拖慢，
     // 先各渲染最近 40 条，还想往前看再点一次
     var billLimit by remember { mutableStateOf(40) }
@@ -423,23 +426,50 @@ fun CustomerDetailScreen(
             }
 
             if (detTab == "开单") {
+                // 换筛选、换日期都从头看，不要顺着上一类的"更多"位置续
+                LaunchedEffect(detPaid, detDate) { billLimit = 40 }
+                // 钱和瓶都算清才算「已结清」，跟报表「开单」标签里的口径一致
+                val paidIn = when (detPaid) {
+                    "未结清" -> billsIn.filter { !it.allSettled }
+                    "已结清" -> billsIn.filter { it.allSettled }
+                    else -> billsIn
+                }
+                if (billsIn.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        FilterChip("全部 ${billsIn.size}", -1, detPaid == "全部") { detPaid = "全部" }
+                        FilterChip(
+                            "未结清 ${billsIn.count { !it.allSettled }}",
+                            -1,
+                            detPaid == "未结清"
+                        ) { detPaid = "未结清" }
+                        FilterChip(
+                            "已结清 ${billsIn.count { it.allSettled }}",
+                            -1,
+                            detPaid == "已结清"
+                        ) { detPaid = "已结清" }
+                    }
+                }
                 if (billsIn.isEmpty()) {
                     Hint(
                         if (detDate == "全部时间") "还没有开过单，点上面的「开单记账」记第一笔。"
                         else "这段时间没有开单记录。"
                     )
+                } else if (paidIn.isEmpty()) {
+                    Hint("这段时间没有${detPaid}的单子。")
                 } else {
-                    val mix = remember(billsIn) { Repo.billQtyMix(billsIn.map { it.id }) }
+                    val mix = remember(paidIn) { Repo.billQtyMix(paidIn.map { it.id }) }
                     Text(
-                        "共 ${billsIn.size} 单　${billsIn.sumOf { it.qty }} 只" +
+                        "共 ${paidIn.size} 单　${paidIn.sumOf { it.qty }} 只" +
                             (if (mix.isNotBlank()) "（$mix）" else "") +
-                            "　合计 ¥${money2(billsIn.sumOf { it.total })}" +
-                            "　未结 ¥${money2(billsIn.sumOf { it.remain })}",
+                            "　合计 ¥${money2(paidIn.sumOf { it.total })}" +
+                            "　未结 ¥${money2(paidIn.sumOf { it.remain })}" +
+                            if (paidIn.sumOf { it.dueQty } > 0)
+                                "　欠瓶 ${paidIn.sumOf { it.dueQty }} 只" else "",
                         fontSize = 11.sp,
                         color = Sub
                     )
                 }
-                billsIn.take(billLimit).forEach { b ->
+                paidIn.take(billLimit).forEach { b ->
                     SwipeDelete(onDelete = { delBill = b.id }) {
                         CardBox(onClick = { onNav(Route.Bill(customerId, b.id)) }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -480,8 +510,8 @@ fun CustomerDetailScreen(
                         }
                     }
                 }
-                if (billsIn.size > billLimit) {
-                    MoreRow("还有 ${billsIn.size - billLimit} 单更早的") { billLimit += 40 }
+                if (paidIn.size > billLimit) {
+                    MoreRow("还有 ${paidIn.size - billLimit} 单更早的") { billLimit += 40 }
                 }
                 if (billsIn.isNotEmpty()) {
                     Hint("点单子可以改，改完金额和欠款会重算；左滑删除整单。")
