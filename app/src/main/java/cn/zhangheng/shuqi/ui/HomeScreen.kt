@@ -128,28 +128,14 @@ fun HomeScreen(
 
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
-            // 快捷入口：收在最上面一排，不再占着屏幕中间
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickBtn("＋", "开单", "记账", Blue, BlueSoft, Modifier.weight(1f)) {
-                    onNav(Route.Pick)
-                }
-                QuickBtn("气", "充气", "去气站", Violet, VioletSoft, Modifier.weight(1f)) {
-                    onNav(Route.Fill)
-                }
-                QuickBtn(
-                    "户", "客户", "${custCount} 户", Ok, OkSoft, Modifier.weight(1f)
-                ) { onNav(Route.Customers) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickBtn("瓶", "库存", "${stock.size} 种", Warn, WarnSoft, Modifier.weight(1f)) {
-                    onNav(Route.Stock)
-                }
-                QuickBtn("账", "记账单", "手里·开销", Ok, OkSoft, Modifier.weight(1f)) {
-                    onNav(Route.Cash)
-                }
-                QuickBtn("备", "备份", "与同步", Ink2, Color(0xFFF1F3F7), Modifier.weight(1f)) {
-                    onNav(Route.Backup)
-                }
+            // 快捷入口：六个并成一排，只留图标+一行字，省下将近一百 dp
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                QuickBtn("＋", "开单", Blue, BlueSoft, Modifier.weight(1f)) { onNav(Route.Pick) }
+                QuickBtn("气", "充气", Violet, VioletSoft, Modifier.weight(1f)) { onNav(Route.Fill) }
+                QuickBtn("户", "客户", Ok, OkSoft, Modifier.weight(1f)) { onNav(Route.Customers) }
+                QuickBtn("瓶", "库存", Warn, WarnSoft, Modifier.weight(1f)) { onNav(Route.Stock) }
+                QuickBtn("账", "记账单", Ok, OkSoft, Modifier.weight(1f)) { onNav(Route.Cash) }
+                QuickBtn("备", "备份", Ink2, Color(0xFFF1F3F7), Modifier.weight(1f)) { onNav(Route.Backup) }
             }
             // 来电识别：原来独占一整行大卡，就一句话的事，改成一指高的状态条
             CardBox(
@@ -550,7 +536,6 @@ internal fun dial(ctx: android.content.Context, number: String) {
 private fun QuickBtn(
     icon: String,
     title: String,
-    sub: String,
     color: Color,
     bg: Color,
     modifier: Modifier = Modifier,
@@ -558,31 +543,30 @@ private fun QuickBtn(
 ) {
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.White)
-            .border(0.9.dp, CardLine, RoundedCornerShape(16.dp))
+            .border(0.9.dp, CardLine, RoundedCornerShape(14.dp))
             .clickable { onClick() }
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .padding(vertical = 8.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(bg),
             contentAlignment = Alignment.Center
         ) {
-            Text(icon, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color)
+            Text(icon, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = color)
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             title,
-            fontSize = 12.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = InkDark,
             maxLines = 1
         )
-        Text(sub, fontSize = 9.5.sp, color = Sub, maxLines = 1)
     }
 }
 
