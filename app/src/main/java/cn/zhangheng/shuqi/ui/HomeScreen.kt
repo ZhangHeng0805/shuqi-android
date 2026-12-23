@@ -56,15 +56,21 @@ fun HomeScreen(
     /** 点「今日要提醒」：切到客户页并直接落在未结算那一段 */
     onUnsettled: () -> Unit = { onNav(Route.Customers) }
 ) {
-    val rep = remember(DataRev.v) { Repo.report() }
     val stock = remember(DataRev.v) { Repo.stock() }
     val recent = remember(DataRev.v) { Repo.bills(null, 3) }
     // 客户数只要一个数字，别再跑一遍整张客户列表的重查询（以前这里每帧都在查库）
     val custCount = remember(DataRev.v) { Repo.customerCount() }
     val ctx = LocalContext.current
     var stockDetail by remember { mutableStateOf(false) }
+    // 统计看哪一天：默认今天，可往前翻或挑日历；只看当天 0 点到次日 0 点
+    var statDay by remember { mutableStateOf(todayStart()) }
+    var pickDay by remember { mutableStateOf(false) }
+    val isToday = statDay == todayStart()
     // 0 不弹；1 卖气、2 实收、3 挂账未结，点金额看它是由哪些单 / 哪几笔收来的
     var moneyKind by remember { mutableStateOf(0) }
+    val rep = remember(DataRev.v, statDay) {
+        Repo.report(statDay, statDay + 86400000L)
+    }
 
     // 来电识别开关：只监听来电号码，不读通话内容
     var callOn by remember { mutableStateOf(CallWatch.isOn()) }
@@ -235,9 +241,43 @@ fun HomeScreen(
             // 今日统计（放在屏幕中间当主角）
             CardBox {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("今日统计", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = InkDark)
+                    Text(
+                        if (isToday) "今日统计" else "当日统计",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text(todayLabel(), fontSize = 10.5.sp, color = Sub)
+                    // 前一天 / 选日期 / 后一天：都做成看得见的圆按钮，小箭头太难点
+                    DayStepBtn("‹", enabled = true) { statDay -= 86400000L }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFFF1F3F7))
+                            .clickable { pickDay = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            "${dayShort(statDay)} ▾",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Ink2
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    DayStepBtn("›", enabled = !isToday) { if (!isToday) statDay += 86400000L }
+                    if (!isToday) {
+                        Text(
+                            "回今天",
+                            fontSize = 10.sp,
+                            color = Blue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { statDay = todayStart() }
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(
                         "报表 ›",
@@ -268,6 +308,16 @@ fun HomeScreen(
                     color = Sub,
                     lineHeight = 16.sp
                 )
+                if (!isToday) {
+                    Spacer(Modifier.height(3.dp))
+                    // 卖气/实收/充气都是那一天的，库存和欠款余额没有历史快照，只能是现在的数
+                    Text(
+                        "卖气和实收是这天的；库存、欠瓶、挂账未结显示的是现在的数。",
+                        fontSize = 9.5.sp,
+                        color = Sub.copy(alpha = 0.85f),
+                        lineHeight = 14.sp
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(10.dp))
@@ -457,7 +507,14 @@ fun HomeScreen(
         }
     }
         if (moneyKind != 0) {
-            MoneySourceDialog(moneyKind, rep) { moneyKind = 0 }
+            MoneySourceDialog(moneyKind, rep, statDay, isToday) { moneyKind = 0 }
+        }
+        if (pickDay) {
+            DayPickDialog(
+                title = "看哪一天的统计",
+                init = statDay,
+                onPick = { statDay = it; pickDay = false }
+            ) { pickDay = false }
         }
         BackToTopButton(
             homeScroll,
@@ -518,6 +575,26 @@ private fun QuickBtn(
             maxLines = 1
         )
         Text(sub, fontSize = 9.5.sp, color = Sub, maxLines = 1)
+    }
+}
+
+/** 统计头部的前一天 / 后一天小圆钮，点击区域 26dp，手指好按 */
+@Composable
+private fun DayStepBtn(txt: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xFFF1F3F7))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            txt,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (enabled) Blue else Sub.copy(alpha = 0.3f)
+        )
     }
 }
 
@@ -595,18 +672,25 @@ private data class MoneySource(
     val debtors: List<CustomerBrief> = emptyList()
 )
 
-/** kind：1 卖气、2 实收、3 挂账未结 */
+/** kind：1 卖气、2 实收、3 挂账未结；day 是统计的那天 0 点，isToday 只影响几句措辞 */
 @Composable
-private fun MoneySourceDialog(kind: Int, rep: DayReport, onDismiss: () -> Unit) {
-    val start = remember { todayStart() }
+private fun MoneySourceDialog(
+    kind: Int,
+    rep: DayReport,
+    day: Long,
+    isToday: Boolean,
+    onDismiss: () -> Unit
+) {
+    val start = remember(day) { day }
+    val dayEnd = start + 86400000L
     // 明细可能上百行，放 IO 线程查，弹窗先出「查一下…」，点开不卡
-    val d = query(DataRev.v, kind) {
+    val d = query(DataRev.v, kind, start) {
         if (kind == 3) {
             MoneySource(debtors = Repo.customers("").filter { it.debt > 0.001 })
         } else {
             MoneySource(
-                bills = Repo.bills(null, 300, start, Long.MAX_VALUE),
-                repays = Repo.repaysBetween(start, Long.MAX_VALUE)
+                bills = Repo.bills(null, 300, start, dayEnd),
+                repays = Repo.repaysBetween(start, dayEnd)
             )
         }
     }
@@ -636,9 +720,9 @@ private fun MoneySourceDialog(kind: Int, rep: DayReport, onDismiss: () -> Unit) 
                         .verticalScroll(rememberScrollState())
                 ) {
                     when (kind) {
-                        1 -> SaleSourceBody(data)
-                        2 -> CashSourceBody(data, rep)
-                        else -> DebtSourceBody(data, rep)
+                        1 -> SaleSourceBody(data, isToday)
+                        2 -> CashSourceBody(data, rep, isToday)
+                        else -> DebtSourceBody(data, rep, isToday)
                     }
                 }
             }
@@ -648,9 +732,10 @@ private fun MoneySourceDialog(kind: Int, rep: DayReport, onDismiss: () -> Unit) 
 }
 
 @Composable
-private fun SaleSourceBody(d: MoneySource) {
+private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
     Text(
-        "今天 ${d.bills.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。",
+        (if (isToday) "今天" else "这天") +
+            " ${d.bills.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。",
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
@@ -687,10 +772,11 @@ private fun SaleSourceBody(d: MoneySource) {
 }
 
 @Composable
-private fun CashSourceBody(d: MoneySource, rep: DayReport) {
+private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     val saleIn = rep.cash + rep.wechat + rep.alipay
     Text(
-        "实收 = 开单时当场收的钱 + 今天收回的旧账。挂账的那部分不在这里。",
+        (if (isToday) "实收 = 开单时当场收的钱 + 今天收回的旧账。挂账的那部分不在这里。"
+        else "实收 = 开单时当场收的钱 + 这天收回的旧账。挂账的那部分不在这里。"),
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
@@ -713,7 +799,12 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport) {
     Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f)) {
-            Text("今天收回的旧账", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+            Text(
+                if (isToday) "今天收回的旧账" else "这天收回的旧账",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = InkDark
+            )
             Text(
                 "现金 ¥${money(rep.repayCash)}　微信 ¥${money(rep.repayWechat)}　" +
                     "支付宝 ¥${money(rep.repayAlipay)}",
@@ -765,9 +856,10 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport) {
 }
 
 @Composable
-private fun DebtSourceBody(d: MoneySource, rep: DayReport) {
+private fun DebtSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     Text(
-        "这是所有客户手上还没结清的合计，不只看今天；今天新挂账 ¥${money2(rep.newCredit)}。",
+        "这是所有客户手上还没结清的合计，不只看这一天；" +
+            (if (isToday) "今天" else "这天") + "新挂账 ¥${money2(rep.newCredit)}。",
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
