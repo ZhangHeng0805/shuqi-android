@@ -140,6 +140,8 @@ object Backup {
         root.put("app", "shuqi-gas")
         root.put("version", 1)
         root.put("exportedAt", System.currentTimeMillis())
+        // 这一版的单据明细 qty 已经含押/卖断的只数，导入时不要再补一次
+        root.put("qtyIncludesBottles", true)
         root.put("scope", JSONArray(scope.toList()))
 
         // 总数按各类条数先估出来（瓶种单独算一类），进度条才有分母
@@ -611,6 +613,8 @@ object Backup {
         }
 
         val db = Repo.db()
+        // 新版备份的单据 qty 已经含押/卖断只数；老文件要在这里补进明细
+        val newShape = root.optBoolean("qtyIncludesBottles", false)
         var newCustomers = 0
         var newBills = 0
         var newRepays = 0
@@ -929,12 +933,34 @@ object Backup {
                                 val bo = btls.getJSONObject(k)
                                 val qty = bo.optInt("qty")
                                 if (qty <= 0) continue
+                                val tid = typeId(bo.optString("type"))
                                 db.insert("bill_bottle", null, ContentValues().apply {
                                     put("bill_id", billId)
-                                    put("type_id", typeId(bo.optString("type")))
+                                    put("type_id", tid)
                                     put("kind", bo.optString("kind", "押瓶"))
                                     put("qty", qty)
                                 })
+                                // 老备份（有个版本之前）押/卖断只数没并进明细，这里补上，
+                                // 不然导进来会多出欠瓶、卖气只数也少算
+                                if (!newShape) {
+                                    db.execSQL(
+                                        "UPDATE bill_item SET qty=qty+? WHERE bill_id=? AND type_id=?",
+                                        arrayOf<Any>(qty, billId, tid)
+                                    )
+                                    db.rawQuery(
+                                        "SELECT 1 FROM bill_item WHERE bill_id=? AND type_id=?",
+                                        arrayOf(billId.toString(), tid.toString())
+                                    ).use { ic ->
+                                        if (!ic.moveToFirst()) {
+                                            db.execSQL(
+                                                "INSERT INTO bill_item(bill_id,type_id,qty,unit_price)" +
+                                                    " VALUES(?,?,?,(SELECT COALESCE(sell_price,0)" +
+                                                    " FROM bottle_type WHERE id=?))",
+                                                arrayOf<Any>(billId, tid, qty, tid)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

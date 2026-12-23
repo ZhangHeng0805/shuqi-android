@@ -63,8 +63,8 @@ data class BillExtra(val name: String, val amount: Double)
 
 /**
  * 开单时顺手押出去 / 卖断的瓶。
- * 两种情况店里都少一只满瓶，钱自己写在额外收费里，所以这里只有数量；
- * 收回来的是押瓶（退押金时收瓶），卖断的不再收回，但两种都不算客户欠瓶。
+ * 这两种都算卖气（气钱按瓶价算进这一单，进今日卖气），只是瓶子不用还，
+ * 所以单独记一笔「这一单里不算客户欠瓶的只数」，钱（押金、瓶款）写在额外收费里。
  */
 data class BillBottle(val typeId: Long, val kind: String, val qty: Int) {
     companion object {
@@ -93,13 +93,15 @@ data class BillRow(
     /** 这一单的额外收费（装管阀、上楼费这类）合计 */
     val extra: Double = 0.0,
     /** 这一单押出去 / 卖断的瓶，形如「押瓶 大瓶 1 只」，没有就是空 */
-    val deposit: String = ""
+    val deposit: String = "",
+    /** 上面押/卖断的那几只：qty 里含它们，但它们不用还，算欠瓶时要扣掉 */
+    val loose: Int = 0
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
 
-    /** 这单还欠几只空瓶没还 */
-    val dueQty: Int get() = (qty - retQty).coerceAtLeast(0)
+    /** 这单还欠几只空瓶没还（押/卖断的那几只不算欠） */
+    val dueQty: Int get() = (qty - loose - retQty).coerceAtLeast(0)
 
     /** 钱和瓶都清了才算真结清 */
     val allSettled: Boolean get() = settled && dueQty == 0
@@ -332,7 +334,7 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 11) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -560,6 +562,42 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 11) {
             db.execSQL(BILL_BOTTLE_SQL)
             createIndexes(db)
         }
+        // v12：押瓶、卖断的瓶也要算卖气（气钱进这一单、进今日卖气），只是不欠瓶。
+        // 所以把它们并进 bill_item.qty，bill_bottle 改为「这一单里不算欠瓶的只数」。
+        // 老库里那几只单独记的，这里补进明细，库存、欠瓶、卖气只数才对得上。
+        if (oldVersion < 12) {
+            db.execSQL("ALTER TABLE daily_stat ADD COLUMN loose_qty INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(BILL_BOTTLE_SQL)
+            db.rawQuery(
+                """SELECT bill_id,type_id,SUM(qty) FROM bill_bottle GROUP BY bill_id,type_id""",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val billId = c.getLong(0)
+                    val typeId = c.getLong(1)
+                    val q = c.getInt(2)
+                    if (q == 0) continue
+                    db.rawQuery(
+                        "SELECT id,qty FROM bill_item WHERE bill_id=? AND type_id=?",
+                        arrayOf(billId.toString(), typeId.toString())
+                    ).use { ic ->
+                        if (ic.moveToFirst()) {
+                            db.execSQL(
+                                "UPDATE bill_item SET qty=qty+? WHERE id=?",
+                                arrayOf<Any>(q, ic.getLong(0))
+                            )
+                        } else {
+                            db.execSQL(
+                                "INSERT INTO bill_item(bill_id,type_id,qty,unit_price)" +
+                                    " VALUES(?,?,?,(SELECT COALESCE(sell_price,0) FROM bottle_type WHERE id=?))",
+                                arrayOf<Any>(billId, typeId, q, typeId)
+                            )
+                        }
+                    }
+                }
+            }
+            Repo.rebuildStatsOn(db)
+        }
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */
@@ -608,6 +646,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 11) {
                 alipay REAL NOT NULL DEFAULT 0,
                 credit REAL NOT NULL DEFAULT 0,
                 sold_qty INTEGER NOT NULL DEFAULT 0,
+                loose_qty INTEGER NOT NULL DEFAULT 0,
                 repay_amount REAL NOT NULL DEFAULT 0,
                 repay_cash REAL NOT NULL DEFAULT 0,
                 repay_wechat REAL NOT NULL DEFAULT 0,

@@ -69,7 +69,11 @@ fun BillScreen(
 
     val qty = remember {
         mutableStateMapOf<Long, Int>().apply {
-            old?.lines?.forEach { put(it.typeId, it.qty) }
+            // 库里的 qty 含押/卖断的只数，界面上这两块是分开填的，先减回去
+            old?.lines?.forEach { l ->
+                val loose = old.bottles.filter { it.typeId == l.typeId }.sumOf { it.qty }
+                put(l.typeId, (l.qty - loose).coerceAtLeast(0))
+            }
         }
     }
     val price = remember {
@@ -109,7 +113,10 @@ fun BillScreen(
 
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.sellPrice
 
-    val gasTotal = types.sumOf { t -> qty[t.id]?.let { it * p(t) } ?: 0.0 }
+    // 押/卖断的瓶把气也卖了，气钱按单价一起算进这一单
+    val gasTotal = types.sumOf { t ->
+        ((qty[t.id] ?: 0) + (depQty[t.id] ?: 0)) * p(t)
+    }
     val extraTotal = extras.sumOf { it.second.toDoubleOrNull() ?: 0.0 }
     val total = gasTotal + extraTotal
     val paid = (cash.toDoubleOrNull() ?: 0.0) + (wechat.toDoubleOrNull() ?: 0.0) +
@@ -142,6 +149,7 @@ fun BillScreen(
             types.forEach { t ->
                 val q = qty[t.id] ?: 0
                 val have = custBottles[t.id] ?: 0
+                val dep0 = depQty[t.id] ?: 0
                 CardBox {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -202,15 +210,16 @@ fun BillScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "小计 ¥${money2(q * p(t))}",
+                            "小计 ¥${money2((q + dep0) * p(t))}" +
+                                if (dep0 > 0) "（含${depKind[t.id] ?: BillBottle.DEPOSIT} $dep0 只的气钱）" else "",
                             fontSize = 12.sp,
                             color = Blue,
                             textAlign = TextAlign.End,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    // 押 / 卖瓶：满瓶出库，不动客户欠瓶；钱自己写在下面的「额外收费」里
-                    val dep0 = depQty[t.id] ?: 0
+                    // 押 / 卖瓶：客户把满瓶带走（气已经卖了，气钱算进这一单），
+                    // 只是这几只不用还——不记客户欠瓶；押金 / 瓶款写在下面的「额外收费」里
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -250,9 +259,21 @@ fun BillScreen(
                             )
                         } else {
                             Hint(
-                                "这次${kind0} $dep0 只：满瓶 $full0 → ${full0 - dep0}，不记客户欠瓶；" +
-                                    "钱写在下面「额外收费」里。",
+                                "这次${kind0} $dep0 只：满瓶 $full0 → ${full0 - dep0}，气钱按 " +
+                                    "¥${money2(p(t))}/只 算进这一单，不记客户欠瓶；" +
+                                    "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"}写下面「额外收费」里。",
                                 Ink2, Color(0xFFF4F6FA)
+                            )
+                        }
+                        if (q == 0) {
+                            // 只押/卖瓶、没另外卖气时，小计也得让人看见
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "小计 ¥${money2(dep0 * p(t))}",
+                                fontSize = 12.sp,
+                                color = Blue,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -264,7 +285,8 @@ fun BillScreen(
                 SectionTitle("额外收费", "＋加一项") { extras.add("" to "") }
                 if (extras.isEmpty()) {
                     Hint(
-                        "装管阀、上楼费、换配件这类另收的钱记在这里，和气费一起算进这一单。不收就不管它。",
+                        "押瓶的押金、卖断的瓶钱，还有装管阀、上楼费这类另收的钱，都记在这里，" +
+                            "和气费一起算进这一单。不收就不管它。",
                         Ink2,
                         Color(0xFFF4F6FA)
                     )
@@ -391,14 +413,16 @@ fun BillScreen(
             Button(
                 onClick = {
                     val lines = types.mapNotNull { t ->
-                        val q = qty[t.id] ?: 0
+                        // 押/卖断的瓶也是从店里拿走的满瓶，气钱一样算在这张单上
+                        val q = (qty[t.id] ?: 0) + (depQty[t.id] ?: 0)
                         if (q > 0) BillLine(t.id, q, p(t)) else null
                     }
                     // 金额没填或填 0 的额外项不落库，名字空着就给个通用名
                     val ex = extras
                         .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
                         .filter { it.amount > 0 }
-                    // 押出去 / 卖断的瓶：只记数量，钱在额外收费里
+                    // 押出去 / 卖断的瓶：qty 里已经含了它们的只数和气钱，
+                    // 这里只标一下「其中这几只不用还瓶」，押金/瓶款还写在额外收费里
                     val btl = types.mapNotNull { t ->
                         val n = depQty[t.id] ?: 0
                         if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null

@@ -111,11 +111,12 @@ object Repo {
     // ---------- 库存 ----------
 
     fun stock(): List<StockLine> = memo("stock") {
+        // 押/卖断的瓶已经并进 bill_item.qty，这里不能再扣一次；它们只影响「客户欠瓶」
         val sql = """
             SELECT t.id,t.name,t.weight,t.sell_price,t.fill_price,
-              COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0)-COALESCE(bb.q,0) AS full_qty,
+              COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0) AS full_qty,
               COALESCE(o.empty_qty,0)+COALESCE(er.q,0)-COALESCE(fo.q,0)+COALESCE(ad.e,0) AS empty_qty,
-              COALESCE(bi.q,0)-COALESCE(er.q,0) AS at_cust
+              COALESCE(bi.q,0)-COALESCE(bb.q,0)-COALESCE(er.q,0) AS at_cust
             FROM bottle_type t
             LEFT JOIN opening o ON o.type_id=t.id
             LEFT JOIN (SELECT type_id,SUM(qty_in) q FROM fill_item GROUP BY type_id) fi ON fi.type_id=t.id
@@ -186,7 +187,7 @@ object Repo {
             """SELECT day,
                      COALESCE(adj_full,0)+COALESCE(fill_in,0)-COALESCE(sold_qty,0) AS f,
                      COALESCE(adj_empty,0)+COALESCE(er_qty,0)-COALESCE(fill_out,0) AS e,
-                     COALESCE(sold_qty,0)-COALESCE(er_qty,0) AS a
+                     COALESCE(sold_qty,0)-COALESCE(loose_qty,0)-COALESCE(er_qty,0) AS a
                FROM daily_stat""",
             null
         ).use { c ->
@@ -274,6 +275,18 @@ object Repo {
                 if (qty == 0) continue
                 val day = dayOf(c.getLong(1))
                 add(c.getLong(0), day, -qty, 0, qty)
+            }
+        }
+        // 押/卖断的那几只：满瓶已经算在上面那笔卖气里了，这里只把欠瓶减回去
+        r().rawQuery(
+            """SELECT bb.type_id, b.ts, SUM(bb.qty) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
+               GROUP BY b.ts, bb.type_id ORDER BY b.ts, bb.type_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val qty = c.getInt(2)
+                if (qty == 0) continue
+                add(c.getLong(0), dayOf(c.getLong(1)), 0, 0, -qty)
             }
         }
         // 充气：灌满的进库、空瓶拉去气站
@@ -501,6 +514,8 @@ object Repo {
               COALESCE(cb.bottles,
                 (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
                    WHERE b.customer_id=c.id)
+                  - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b4 ON b4.id=bb.bill_id
+                       WHERE b4.customer_id=c.id)
                   - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles,
               COALESCE((SELECT MAX(ts) FROM bill b3 WHERE b3.customer_id=c.id),0) AS last_at,
               c.note AS note
@@ -551,6 +566,8 @@ object Repo {
               (SELECT COALESCE(SUM(credit),0) FROM bill b WHERE b.customer_id=c.id)
                 - (SELECT COALESCE(SUM(amount),0) FROM repay rp WHERE rp.customer_id=c.id) AS debt,
               (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id WHERE b.customer_id=c.id)
+                - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b5 ON b5.id=bb.bill_id
+                     WHERE b5.customer_id=c.id)
                 - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.customer_id=c.id) AS bottles
             FROM customer c WHERE c.id=?
         """.trimIndent()
@@ -610,8 +627,10 @@ object Repo {
         ).use { c -> if (c.moveToFirst()) c.dbl("d") else 0.0 }
         val bottles = r().rawQuery(
             """SELECT (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id WHERE b.customer_id=?)
+                    - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b6 ON b6.id=bb.bill_id
+                         WHERE b6.customer_id=?)
                     - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=?) AS q""",
-            arrayOf(id.toString(), id.toString())
+            arrayOf(id.toString(), id.toString(), id.toString())
         ).use { c -> if (c.moveToFirst()) c.int("q") else 0 }
         return CustomerDetail(id, name, note, phones, addrs, debt, bottles)
     }
@@ -973,6 +992,7 @@ object Repo {
                  WHERE i.bill_id=b.id) AS s,
               (SELECT COALESCE(SUM(qty),0) FROM bill_item WHERE bill_id=b.id) AS qty,
               (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE bill_id=b.id) AS ret,
+              (SELECT COALESCE(SUM(qty),0) FROM bill_bottle WHERE bill_id=b.id) AS loose,
               COALESCE((SELECT SUM(x.amount) FROM bill_extra x WHERE x.bill_id=b.id),0) AS examt,
               COALESCE((SELECT GROUP_CONCAT(bb.kind||' '||t2.name||' '||bb.qty||' 只',' ')
                  FROM bill_bottle bb JOIN bottle_type t2 ON t2.id=bb.type_id
@@ -988,7 +1008,7 @@ object Repo {
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
                     c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
-                    c.dbl("examt"), c.str("bbs")
+                    c.dbl("examt"), c.str("bbs"), c.int("loose")
                 )
             }
         }
@@ -1010,7 +1030,7 @@ object Repo {
                 if (left <= 0) return@forEach
                 items.sortedBy { it.value.ts }.forEach { e ->
                     if (left <= 0) return@forEach
-                    val need = e.value.qty - e.value.retQty
+                    val need = e.value.qty - e.value.loose - e.value.retQty
                     if (need <= 0) return@forEach
                     val take = minOf(left, need)
                     addQ[e.index] = take
@@ -1703,10 +1723,12 @@ object Repo {
             """SELECT t.id,
                  (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
                     WHERE b.customer_id=? AND i.type_id=t.id)
+               - (SELECT COALESCE(SUM(qty),0) FROM bill_bottle bb JOIN bill b2 ON b2.id=bb.bill_id
+                    WHERE b2.customer_id=? AND bb.type_id=t.id)
                - (SELECT COALESCE(SUM(qty),0) FROM empty_return
                     WHERE customer_id=? AND type_id=t.id) AS q
                FROM bottle_type t WHERE t.active=1 ORDER BY t.sort,t.id""",
-            arrayOf(customerId.toString(), customerId.toString())
+            arrayOf(customerId.toString(), customerId.toString(), customerId.toString())
         ).use { c ->
             while (c.moveToNext()) out[c.getLong(0)] = c.getInt(1)
         }
@@ -1801,10 +1823,10 @@ object Repo {
             adjFull = c.getInt(0)
             adjEmpty = c.getInt(1)
         }
-        // 开单时押出去 / 卖断的满瓶也是当天出的货，并进「调整」这一项，
-        // 每日结存往前倒推才不会把这几只算漏
+        // 押/卖断的只数：已经并进 sold_qty（算卖气），这里单独记一份，
+        // 结存倒推和「客户欠瓶」要把这几只扣掉
         one("SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id" +
-            " WHERE b.ts>=? AND b.ts<?") { c -> adjFull -= c.getInt(0) }
+            " WHERE b.ts>=? AND b.ts<?") { c -> put("loose_qty", c.getInt(0)) }
         put("adj_full", adjFull)
         put("adj_empty", adjEmpty)
 
@@ -1827,8 +1849,10 @@ object Repo {
             """SELECT
                  (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
                     WHERE b.customer_id=?)
+               - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b2 ON b2.id=bb.bill_id
+                    WHERE b2.customer_id=?)
                - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=?)""",
-            arrayOf(customerId.toString(), customerId.toString())
+            arrayOf(customerId.toString(), customerId.toString(), customerId.toString())
         ).use { c -> if (c.moveToFirst()) bottles = c.getInt(0) }
         db.insertWithOnConflict(
             "cust_balance", null,
