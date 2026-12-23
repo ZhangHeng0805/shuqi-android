@@ -442,12 +442,15 @@ fun HomeScreen(
                 }
             }
 
-            // 收款构成：今天钱从哪个口子进来的（7 天趋势图挪到报表页了）
+            // 收款构成：开单现收按方式拆开，收回欠款单列一格；
+            // 这两块加起来才是「实收」，别把收回的旧账再并进现金/微信里算两遍
             PayMixCard(
-                cash = rep.cash + rep.repayCash,
-                wechat = rep.wechat + rep.repayWechat,
-                alipay = rep.alipay + rep.repayAlipay,
-                repay = rep.repayTotal
+                cash = rep.cash,
+                wechat = rep.wechat,
+                alipay = rep.alipay,
+                repay = rep.repayTotal,
+                title = if (isToday) "今日收款构成" else "当日收款构成",
+                dayWord = if (isToday) "今天" else "这天"
             )
 
             if (recent.isNotEmpty()) {

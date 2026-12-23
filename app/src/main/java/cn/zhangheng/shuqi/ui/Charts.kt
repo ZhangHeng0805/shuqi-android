@@ -170,18 +170,21 @@ private fun LegendDot(color: Color, text: String) {
     }
 }
 
-/** 今日收款构成：一条横向比例条 + 两行图例，看钱主要从哪个口子进来的 */
+/** 收款构成：一条横向比例条 + 两行图例，看钱主要从哪个口子进来的 */
 @Composable
 fun PayMixCard(
     cash: Double,
     wechat: Double,
     alipay: Double,
-    repay: Double
+    repay: Double,
+    /** 首页可以切到别的日子，标题跟着走，别再写死「今日」 */
+    title: String = "今日收款构成",
+    dayWord: String = "今天"
 ) {
     val total = cash + wechat + alipay + repay
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("今日收款构成", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkDark)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkDark)
             Spacer(Modifier.weight(1f))
             Text("合计 ¥${money2(total)}", fontSize = 11.sp, color = if (total > 0) Ink2 else Sub)
         }
@@ -190,7 +193,11 @@ fun PayMixCard(
         if (total <= 0.001) {
             // 空的时候别再画一条灰色空槽，看着像加载失败；一句话说清楚就行
             Spacer(Modifier.height(2.dp))
-            Text("今天还没收到钱，开单收款后这里按现金 / 微信 / 支付宝拆开看", fontSize = 11.sp, color = Sub)
+            Text(
+                "${dayWord}还没收到钱，开单收款后这里按现金 / 微信 / 支付宝拆开看",
+                fontSize = 11.sp,
+                color = Sub
+            )
             return@CardBox
         }
 
