@@ -249,10 +249,12 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    // 各收款方式在下面「今日收款构成」里已经有明细，这行只说单量和卖出去的瓶数
-                    "${rep.billCount} 单 · 卖出 ${rep.soldQty} 只",
+                    // 各收款方式在下面「今日收款构成」里已经有明细，这行只说单量、卖出去的瓶数和瓶种
+                    "${rep.billCount} 单 · 卖出 ${rep.soldQty} 只" +
+                        if (rep.soldMix.isNotBlank()) "（${rep.soldMix}）" else "",
                     fontSize = 11.sp,
-                    color = Sub
+                    color = Sub,
+                    lineHeight = 16.sp
                 )
                 Spacer(Modifier.height(10.dp))
                 Divider()
