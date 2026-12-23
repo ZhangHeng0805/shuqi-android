@@ -722,13 +722,17 @@ object Backup {
                 }
             }
 
+            // 已有的瓶种只在「导入瓶种这一类」时才改价格（force=true，见 types 数组那段）。
+            // 开单明细里也带着单价，但那是当时成交的价，只能拿来给「库里没有的新瓶种」兜个底，
+            // 绝不能反过来覆盖瓶种当前售价——否则覆盖同步后，价格会被历史上最后一单的成交价顶掉。
             fun typeId(name: String, weight: Double? = null, sell: Double? = null,
-                       fill: Double? = null, sort: Int? = null, active: Boolean? = null): Long {
+                       fill: Double? = null, sort: Int? = null, active: Boolean? = null,
+                       force: Boolean = false): Long {
                 val exist = db.rawQuery(
                     "SELECT id FROM bottle_type WHERE name=? LIMIT 1", arrayOf(name)
                 ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
                 if (exist > 0L) {
-                    if (replaceTypes.contains(TYPES)) {
+                    if (force && replaceTypes.contains(TYPES)) {
                         val cv = ContentValues()
                         weight?.let { cv.put("weight", it) }
                         sell?.let { cv.put("sell_price", it) }
@@ -776,7 +780,7 @@ object Backup {
                     typeId(
                         t.optString("name"), t.optDouble("weight", 0.0),
                         t.optDouble("sell", 0.0), t.optDouble("fill", 0.0),
-                        t.optInt("sort", 99), t.optBoolean("active", true)
+                        t.optInt("sort", 99), t.optBoolean("active", true), force = true
                     )
                 }
             }
