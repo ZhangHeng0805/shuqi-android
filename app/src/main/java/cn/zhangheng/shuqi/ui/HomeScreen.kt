@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +40,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.zhangheng.shuqi.BuildConfig
+import cn.zhangheng.shuqi.data.BillRow
+import cn.zhangheng.shuqi.data.CustomerBrief
+import cn.zhangheng.shuqi.data.DayReport
+import cn.zhangheng.shuqi.data.RepayFlow
 import cn.zhangheng.shuqi.data.Repo
 import cn.zhangheng.shuqi.util.CallWatch
 import kotlinx.coroutines.launch
@@ -55,6 +63,8 @@ fun HomeScreen(
     val custCount = remember(DataRev.v) { Repo.customerCount() }
     val ctx = LocalContext.current
     var stockDetail by remember { mutableStateOf(false) }
+    // 0 不弹；1 卖气、2 实收、3 挂账未结，点金额看它是由哪些单 / 哪几笔收来的
+    var moneyKind by remember { mutableStateOf(0) }
 
     // 来电识别开关：只监听来电号码，不读通话内容
     var callOn by remember { mutableStateOf(CallWatch.isOn()) }
@@ -241,11 +251,13 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(11.dp))
                 Row(Modifier.fillMaxWidth()) {
-                    BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark, Modifier.weight(1f))
+                    BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark, Modifier.weight(1f),
+                        onClick = { moneyKind = 1 })
                     BigKV("实收", "¥${money2(rep.cash + rep.wechat + rep.alipay + rep.repayTotal)}",
-                        Ok, Modifier.weight(1f), TextAlign.Center)
+                        Ok, Modifier.weight(1f), TextAlign.Center, onClick = { moneyKind = 2 })
                     BigKV("挂账未结", "¥${money2(rep.debtTotal)}",
-                        if (rep.debtTotal > 0.001) Warn else InkDark, Modifier.weight(1f), TextAlign.End)
+                        if (rep.debtTotal > 0.001) Warn else InkDark, Modifier.weight(1f),
+                        TextAlign.End, onClick = { moneyKind = 3 })
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
@@ -444,6 +456,9 @@ fun HomeScreen(
             )
         }
     }
+        if (moneyKind != 0) {
+            MoneySourceDialog(moneyKind, rep) { moneyKind = 0 }
+        }
         BackToTopButton(
             homeScroll,
             Modifier
@@ -512,14 +527,29 @@ private fun BigKV(
     value: String,
     valueColor: Color = InkDark,
     modifier: Modifier = Modifier,
-    align: TextAlign = TextAlign.Start
+    align: TextAlign = TextAlign.Start,
+    /** 给了就整格可点，标题后面带一个蓝色小箭头，看得出能点开看来源 */
+    onClick: (() -> Unit)? = null
 ) {
-    Column(modifier, horizontalAlignment = when (align) {
+    val hAlign = when (align) {
         TextAlign.End -> Alignment.End
         TextAlign.Center -> Alignment.CenterHorizontally
         else -> Alignment.Start
-    }) {
-        Text(key, fontSize = 11.sp, color = Sub)
+    }
+    Column(
+        modifier
+            .then(
+                if (onClick == null) Modifier
+                else Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onClick() }
+            ),
+        horizontalAlignment = hAlign
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(key, fontSize = 11.sp, color = Sub)
+            if (onClick != null) Text(" ›", fontSize = 11.sp, color = Blue)
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             value,
@@ -555,5 +585,218 @@ private fun SmallKV(
             style = TNUM,
             maxLines = 1
         )
+    }
+}
+
+/** 首页金额点开后的来源数据：卖气看单、实收看收款笔、未结看欠款客户 */
+private data class MoneySource(
+    val bills: List<BillRow> = emptyList(),
+    val repays: List<RepayFlow> = emptyList(),
+    val debtors: List<CustomerBrief> = emptyList()
+)
+
+/** kind：1 卖气、2 实收、3 挂账未结 */
+@Composable
+private fun MoneySourceDialog(kind: Int, rep: DayReport, onDismiss: () -> Unit) {
+    val start = remember { todayStart() }
+    // 明细可能上百行，放 IO 线程查，弹窗先出「查一下…」，点开不卡
+    val d = query(DataRev.v, kind) {
+        if (kind == 3) {
+            MoneySource(debtors = Repo.customers("").filter { it.debt > 0.001 })
+        } else {
+            MoneySource(
+                bills = Repo.bills(null, 300, start, Long.MAX_VALUE),
+                repays = Repo.repaysBetween(start, Long.MAX_VALUE)
+            )
+        }
+    }
+    val title = when (kind) {
+        1 -> "卖气"
+        2 -> "实收"
+        else -> "挂账未结"
+    }
+    val total = when (kind) {
+        1 -> rep.saleTotal
+        2 -> rep.cash + rep.wechat + rep.alipay + rep.repayTotal
+        else -> rep.debtTotal
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("$title ¥${money2(total)}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            val data = d
+            if (data == null) {
+                Text("查一下…", fontSize = 12.sp, color = Sub)
+            } else {
+                Column(
+                    Modifier
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    when (kind) {
+                        1 -> SaleSourceBody(data)
+                        2 -> CashSourceBody(data, rep)
+                        else -> DebtSourceBody(data, rep)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } }
+    )
+}
+
+@Composable
+private fun SaleSourceBody(d: MoneySource) {
+    Text(
+        "今天 ${d.bills.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。",
+        fontSize = 11.sp,
+        color = Sub,
+        lineHeight = 16.sp
+    )
+    d.bills.take(60).forEach { b ->
+        Spacer(Modifier.height(7.dp))
+        Divider()
+        Spacer(Modifier.height(7.dp))
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(b.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${timeOnly(b.ts)}　${b.summary}" +
+                        if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else "",
+                    fontSize = 10.5.sp,
+                    color = Sub,
+                    lineHeight = 15.sp
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("¥${money2(b.total)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                when {
+                    b.credit <= 0.001 -> Text("现结", fontSize = 10.5.sp, color = Ok)
+                    b.settled -> Text("已结清", fontSize = 10.5.sp, color = Ok)
+                    else -> Text("这单欠 ¥${money2(b.remain)}", fontSize = 10.5.sp, color = Warn)
+                }
+            }
+        }
+    }
+    if (d.bills.size > 60) {
+        Spacer(Modifier.height(8.dp))
+        Text("只列最近 60 单，其余到报表里看。", fontSize = 10.5.sp, color = Sub)
+    }
+}
+
+@Composable
+private fun CashSourceBody(d: MoneySource, rep: DayReport) {
+    val saleIn = rep.cash + rep.wechat + rep.alipay
+    Text(
+        "实收 = 开单时当场收的钱 + 今天收回的旧账。挂账的那部分不在这里。",
+        fontSize = 11.sp,
+        color = Sub,
+        lineHeight = 16.sp
+    )
+    Spacer(Modifier.height(9.dp))
+    Row(verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text("开单现收", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+            Text(
+                "现金 ¥${money(rep.cash)}　微信 ¥${money(rep.wechat)}　支付宝 ¥${money(rep.alipay)}",
+                fontSize = 10.5.sp,
+                color = Sub,
+                lineHeight = 15.sp
+            )
+        }
+        Text("¥${money2(saleIn)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, style = TNUM)
+    }
+    Spacer(Modifier.height(8.dp))
+    Divider()
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.Bottom) {
+        Column(Modifier.weight(1f)) {
+            Text("今天收回的旧账", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+            Text(
+                "现金 ¥${money(rep.repayCash)}　微信 ¥${money(rep.repayWechat)}　" +
+                    "支付宝 ¥${money(rep.repayAlipay)}",
+                fontSize = 10.5.sp,
+                color = Sub,
+                lineHeight = 15.sp
+            )
+        }
+        Text(
+            "¥${money2(rep.repayTotal)}",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = Ok,
+            style = TNUM
+        )
+    }
+    if (d.repays.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Divider()
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "收回旧账 ${d.repays.size} 笔",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = InkDark
+        )
+        d.repays.take(60).forEach { r ->
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.customerName, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "${timeOnly(r.ts)}　" + (if (r.way.isBlank()) "没记方式" else r.way) +
+                            if (r.billId > 0L) "　销单" else "　冲总欠款",
+                        fontSize = 10.sp,
+                        color = Sub
+                    )
+                }
+                Text("¥${money2(r.amount)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TNUM)
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "按单看每单当场收了多少：点「卖气」；要按天、按月看：报表 › 概览。",
+        fontSize = 10.5.sp,
+        color = Sub,
+        lineHeight = 15.sp
+    )
+}
+
+@Composable
+private fun DebtSourceBody(d: MoneySource, rep: DayReport) {
+    Text(
+        "这是所有客户手上还没结清的合计，不只看今天；今天新挂账 ¥${money2(rep.newCredit)}。",
+        fontSize = 11.sp,
+        color = Sub,
+        lineHeight = 16.sp
+    )
+    if (d.debtors.isEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text("没有欠款客户。", fontSize = 12.sp, color = Ok)
+        return
+    }
+    Spacer(Modifier.height(4.dp))
+    d.debtors.take(60).forEach { c ->
+        Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(c.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                if (c.bottles > 0) {
+                    Text("还欠 ${c.bottles} 只瓶", fontSize = 10.sp, color = Sub)
+                }
+            }
+            Text(
+                "¥${money2(c.debt)}",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Warn,
+                style = TNUM
+            )
+        }
+    }
+    if (d.debtors.size > 60) {
+        Spacer(Modifier.height(8.dp))
+        Text("只列欠得最多的 60 户，其余在客户页看。", fontSize = 10.5.sp, color = Sub)
     }
 }

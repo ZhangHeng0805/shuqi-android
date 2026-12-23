@@ -120,6 +120,18 @@ data class RepayRow(
     val way: String = ""
 )
 
+/** 一笔收款流水，带客户名：首页「实收」点开看来源用 */
+data class RepayFlow(
+    val customerId: Long,
+    val customerName: String,
+    val amount: Double,
+    /** 现金 / 微信 / 支付宝，老数据为空 */
+    val way: String,
+    val ts: Long,
+    /** 挂着的那张单；0 表示直接冲总欠款 */
+    val billId: Long
+)
+
 /** 客户退回来的一笔空瓶（可能挂在某一单上，也可能是单独退的） */
 data class ReturnRow(
     val id: Long,

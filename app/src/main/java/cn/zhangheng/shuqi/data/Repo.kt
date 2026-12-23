@@ -992,8 +992,17 @@ object Repo {
         }
     }
 
-    fun bills(customerId: Long?, limit: Int = 30): List<BillRow> {
-        val where = if (customerId == null) "" else "WHERE b.customer_id=$customerId"
+    fun bills(
+        customerId: Long?,
+        limit: Int = 30,
+        from: Long = 0L,
+        to: Long = Long.MAX_VALUE
+    ): List<BillRow> {
+        val conds = mutableListOf<String>()
+        if (customerId != null) conds += "b.customer_id=$customerId"
+        if (from > 0L) conds += "b.ts>=$from"
+        if (to != Long.MAX_VALUE) conds += "b.ts<$to"
+        val where = if (conds.isEmpty()) "" else "WHERE " + conds.joinToString(" AND ")
         val sql = """
             SELECT b.id,b.customer_id,c.name,b.ts,b.total,
               b.cash+b.wechat+b.alipay AS paid,b.credit,b.note AS bnote,
@@ -1128,6 +1137,26 @@ object Repo {
                     if (c.isNull(c.getColumnIndexOrThrow("bill_id"))) null else c.lng("bill_id"),
                     if (c.isNull(c.getColumnIndexOrThrow("bill_ts"))) null else c.lng("bill_ts"),
                     c.str("way")
+                )
+            }
+        }
+        return out
+    }
+
+    /** 某段时间内的收款流水（收回欠款那些笔），首页「实收」点开看来源用 */
+    fun repaysBetween(from: Long, to: Long, limit: Int = 300): List<RepayFlow> {
+        val out = mutableListOf<RepayFlow>()
+        r().rawQuery(
+            """SELECT r.customer_id,COALESCE(c.name,'（已删客户）') AS name,r.amount,
+                      COALESCE(r.way,'') AS way,r.ts,COALESCE(r.bill_id,0) AS bill_id
+               FROM repay r LEFT JOIN customer c ON c.id=r.customer_id
+               WHERE r.ts>=? AND r.ts<? ORDER BY r.ts DESC LIMIT $limit""",
+            arrayOf(from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += RepayFlow(
+                    c.lng("customer_id"), c.str("name"), c.dbl("amount"),
+                    c.str("way"), c.lng("ts"), c.lng("bill_id")
                 )
             }
         }
