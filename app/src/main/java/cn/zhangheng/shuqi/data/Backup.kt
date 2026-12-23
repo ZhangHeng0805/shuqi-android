@@ -419,7 +419,7 @@ object Backup {
             // 库存调整（买新瓶、报废）也算库存，之前只导期初，同步过去两边的库存对不上
             val adjs = JSONArray()
             db.rawQuery(
-                """SELECT t.name,a.ts,a.full_delta,a.empty_delta,a.kind,a.note FROM stock_adj a
+                """SELECT t.name,a.ts,a.full_delta,a.empty_delta,a.kind,a.note,a.amount FROM stock_adj a
                    JOIN bottle_type t ON t.id=a.type_id ORDER BY a.ts,a.id""",
                 null
             ).use { c ->
@@ -432,6 +432,8 @@ object Backup {
                             .put("empty", c.getInt(3))
                             .put("kind", c.getString(4))
                             .put("note", c.getString(5))
+                            // 买瓶 / 退瓶 / 押瓶 / 卖瓶时填的金额，漏了它同步过去「瓶进出」的钱就是 0
+                            .put("amount", c.getDouble(6))
                     )
                     tick("正在打包 ${label(STOCK)}")
                 }
@@ -639,6 +641,8 @@ object Backup {
         var newFills = 0
         var newOpenings = 0
         var newAdjs = 0
+        // 已有这条库存调整、但金额是 0 的，这次把金额补上（老版本导出漏了 amount）
+        var fixedAdjs = 0
         var newCash = 0
         var skipped = 0
         // 合并时「记录本身已经有了、但它身上的明细更全」补进去的条数
@@ -1336,8 +1340,30 @@ object Backup {
                         val empty = o.optInt("empty")
                         if (ts <= 0L || (full == 0 && empty == 0)) continue
                         val tid = typeId(o.optString("type"))
+                        val money = o.optDouble("amount", 0.0)
                         if (!adjKeys.add("$tid|$ts|$full|$empty")) {
-                            skipped++
+                            // 老版本同步过来的这几条只有数量、金额是 0（导出时漏了 amount 列）。
+                            // 这次对面带着钱过来，就把钱补上，不然得整类覆盖才能修好
+                            if (money != 0.0) {
+                                db.rawQuery(
+                                    "SELECT id,amount FROM stock_adj WHERE type_id=? AND ts=?" +
+                                        " AND full_delta=? AND empty_delta=?",
+                                    arrayOf(tid.toString(), ts.toString(), full.toString(), empty.toString())
+                                ).use { c ->
+                                    if (c.moveToFirst() && Math.abs(c.getDouble(1)) < 0.005) {
+                                        db.update(
+                                            "stock_adj",
+                                            ContentValues().apply { put("amount", money) },
+                                            "id=?", arrayOf(c.getLong(0).toString())
+                                        )
+                                        fixedAdjs++
+                                    } else {
+                                        skipped++
+                                    }
+                                }
+                            } else {
+                                skipped++
+                            }
                             continue
                         }
                         db.insert("stock_adj", null, ContentValues().apply {
@@ -1347,6 +1373,8 @@ object Backup {
                             put("empty_delta", empty)
                             put("kind", o.optString("kind"))
                             put("note", o.optString("note"))
+                            // 老备份里没这个字段，按 0 处理（只有数量没有钱）
+                            put("amount", money)
                         })
                         newAdjs++
                     }
@@ -1434,6 +1462,7 @@ object Backup {
             append("：客户 $newCustomers、开单 $newBills、收款 $newRepays、充气 $newFills")
             if (newOpenings > 0) append("、期初 $newOpenings")
             if (newAdjs > 0) append("、库存调整 $newAdjs 条")
+            if (fixedAdjs > 0) append("、补库存金额 $fixedAdjs 条")
             if (newCash > 0) append("、记账 $newCash 条")
             if (skipped > 0) append("，跳过重复 $skipped 条")
             if (mergedDetails > 0) append("，补明细 $mergedDetails 条")
