@@ -623,7 +623,6 @@ fun ReportScreen(
             }
 
             if (tab == "开单") {
-            SectionTitle("开单记录 · $dateFilter", "共 ${shown.size} 单")
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -642,27 +641,26 @@ fun ReportScreen(
                     billFilter == "已结清"
                 ) { billFilter = "已结清" }
             }
-            // 筛选后的统计：单数、瓶数（分瓶种）、未还瓶；钱拆成应收/实收/未结三栏
+            // 头部只留要紧的：单数瓶数一行、钱一行（应收 / 实收 / 未结），然后直接进单子列表
             val shownQty = shown.sumOf { it.qty }
             val shownMix = remember(shown) { Repo.billQtyMix(shown.map { it.id }) }
             // 实收按「应收 − 未结」算：这样三栏一定对得上，也不会漏掉补收/找零的单
             val shownGot = (shownSum - shownOpen).coerceAtLeast(0.0)
             Text(
-                "共 ${shown.size} 单　$shownQty 只" +
+                "${shown.size} 单 · $shownQty 只" +
                     (if (shownMix.isNotBlank()) "（$shownMix）" else "") +
-                    if (shownDueQty > 0) "　欠瓶 $shownDueQty 只" else "",
-                fontSize = 11.sp,
+                    if (shownDueQty > 0) " · 欠瓶 $shownDueQty" else "",
+                fontSize = 10.5.sp,
                 color = Sub
             )
-            Spacer(Modifier.height(7.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { KV("应收", "¥${money2(shownSum)}") }
-                Box(Modifier.weight(1f)) { KV("实收", "¥${money2(shownGot)}", Ok) }
-                Box(Modifier.weight(1f)) {
-                    KV("未结", "¥${money2(shownOpen)}", if (shownOpen > 0.001) Warn else InkDark)
-                }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                MoneyInline("应收", shownSum, InkDark, Modifier.weight(1f))
+                MoneyInline("实收", shownGot, Ok, Modifier.weight(1f))
+                MoneyInline(
+                    "未结", shownOpen,
+                    if (shownOpen > 0.001) Warn else InkDark, Modifier.weight(1f)
+                )
             }
-            Spacer(Modifier.height(4.dp))
             if (shown.isEmpty()) {
                 Hint("这一类里没有单子。", Ink2, Color(0xFFF1F3F7))
             }
@@ -921,6 +919,26 @@ fun ReportScreen(
                 pickWhich = 0
             },
             onDismiss = { pickWhich = 0 }
+        )
+    }
+}
+
+/** 「应收 ¥1,234.00」挤成一行，标题小字、金额加粗，省出列表的版面 */
+@Composable
+private fun MoneyInline(
+    label: String,
+    amount: Double,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier, verticalAlignment = Alignment.Bottom) {
+        Text(label, fontSize = 10.sp, color = Sub)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            "¥${money2(amount)}",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = color
         )
     }
 }
