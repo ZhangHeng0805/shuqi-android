@@ -433,49 +433,60 @@ object Repo {
      * 金额是按 kind 区分方向的，塞进每日汇总还得再加四列，不值当。
      */
     fun bottleFlow(from: Long, to: Long): BottleFlow = memo("flow|$from|$to") {
-        var buyQ = 0
-        var buyA = 0.0
-        var backQ = 0
-        var backA = 0.0
-        var depQ = 0
-        var depA = 0.0
-        var sellQ = 0
-        var sellA = 0.0
+        // 先按瓶种收着，最后再合出总数：大瓶在前，跟库存页顺序一致
+        val byType = LinkedHashMap<String, BottleFlowType>()
+        fun slot(name: String) = byType.getOrPut(name) { BottleFlowType(typeName = name) }
+
         r().rawQuery(
-            """SELECT kind,SUM(full_delta),SUM(empty_delta),SUM(amount)
-               FROM stock_adj WHERE ts>=? AND ts<? GROUP BY kind""",
+            """SELECT t.name,a.kind,SUM(a.full_delta),SUM(a.empty_delta),SUM(a.amount)
+               FROM stock_adj a JOIN bottle_type t ON t.id=a.type_id
+               WHERE a.ts>=? AND a.ts<? GROUP BY t.name,a.kind
+               ORDER BY MIN(t.sort),MIN(t.id)""",
             arrayOf(from.toString(), to.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                val kind = c.getString(0)
-                val full = c.getInt(1)
-                val empty = c.getInt(2)
+                val f = slot(c.getString(0))
+                val kind = c.getString(1)
                 // 一条记录只会动满瓶或空瓶其中一类，两类相加就是这条的数量（加库存为正、减库存为负）
-                val delta = full + empty
-                val amt = c.getDouble(3)
+                val delta = c.getInt(2) + c.getInt(3)
+                val amt = c.getDouble(4)
                 when (kind) {
-                    "买瓶" -> { buyQ += delta; buyA += amt }
-                    "退瓶" -> { backQ += delta; backA += amt }
-                    "押瓶" -> { depQ += -delta; depA += amt }
-                    "卖瓶" -> { sellQ += -delta; sellA += amt }
+                    "买瓶" -> byType[f.typeName] = f.copy(buyQty = f.buyQty + delta, buyAmount = f.buyAmount + amt)
+                    "退瓶" -> byType[f.typeName] = f.copy(backQty = f.backQty + delta, backAmount = f.backAmount + amt)
+                    "押瓶" -> byType[f.typeName] = f.copy(depositQty = f.depositQty - delta, depositAmount = f.depositAmount + amt)
+                    "卖瓶" -> byType[f.typeName] = f.copy(sellQty = f.sellQty - delta, sellAmount = f.sellAmount + amt)
                 }
             }
         }
         // 开单时押出去 / 卖断的瓶也算瓶进出，钱记在那一单的额外收费里，这里只数数量
         r().rawQuery(
-            """SELECT bb.kind,SUM(bb.qty) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
-               WHERE b.ts>=? AND b.ts<? GROUP BY bb.kind""",
+            """SELECT t.name,bb.kind,SUM(bb.qty) FROM bill_bottle bb
+                 JOIN bill b ON b.id=bb.bill_id
+                 JOIN bottle_type t ON t.id=bb.type_id
+               WHERE b.ts>=? AND b.ts<? GROUP BY t.name,bb.kind""",
             arrayOf(from.toString(), to.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                val n = c.getInt(1)
-                when (c.getString(0)) {
-                    BillBottle.DEPOSIT -> depQ += n
-                    BillBottle.SOLD -> sellQ += n
+                val f = slot(c.getString(0))
+                val n = c.getInt(2)
+                when (c.getString(1)) {
+                    BillBottle.DEPOSIT -> byType[f.typeName] = f.copy(depositQty = f.depositQty + n)
+                    BillBottle.SOLD -> byType[f.typeName] = f.copy(sellQty = f.sellQty + n)
                 }
             }
         }
-        BottleFlow(buyQ, buyA, backQ, backA, depQ, depA, sellQ, sellA)
+        val list = byType.values.toList()
+        BottleFlow(
+            buyQty = list.sumOf { it.buyQty },
+            buyAmount = list.sumOf { it.buyAmount },
+            backQty = list.sumOf { it.backQty },
+            backAmount = list.sumOf { it.backAmount },
+            depositQty = list.sumOf { it.depositQty },
+            depositAmount = list.sumOf { it.depositAmount },
+            sellQty = list.sumOf { it.sellQty },
+            sellAmount = list.sumOf { it.sellAmount },
+            byType = list
+        )
     }
 
     fun deleteStockAdj(id: Long) {

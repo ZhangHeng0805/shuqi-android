@@ -333,18 +333,41 @@ fun HomeScreen(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        buildString {
-                            if (flow.buyQty > 0) append("买 ${flow.buyQty} · ¥${money(flow.buyAmount)}　")
-                            if (flow.backQty > 0) append("退 ${flow.backQty} · ¥${money(flow.backAmount)}　")
-                            if (flow.depositQty > 0) append("押 ${flow.depositQty} · ¥${money(flow.depositAmount)}　")
-                            if (flow.sellQty > 0) append("卖 ${flow.sellQty} · ¥${money(flow.sellAmount)}")
-                        }.trim(),
-                        fontSize = 11.sp,
-                        color = Ink2,
-                        lineHeight = 16.sp,
-                        style = TNUM
-                    )
+                    // 按瓶种分开写，大瓶一行、小瓶一行，免得看不出动的是哪种
+                    if (flow.types.isEmpty()) {
+                        Text(
+                            bottleFlowText(flow),
+                            fontSize = 11.sp,
+                            color = Ink2,
+                            lineHeight = 16.sp,
+                            style = TNUM
+                        )
+                    } else {
+                        flow.types.forEach { ft ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    ft.typeName,
+                                    fontSize = 11.sp,
+                                    color = Sub,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.width(34.dp)
+                                )
+                                Text(
+                                    bottleFlowText(ft),
+                                    fontSize = 11.sp,
+                                    color = Ink2,
+                                    lineHeight = 16.sp,
+                                    style = TNUM,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text("瓶的钱不算在实收里，单独记这一行", fontSize = 10.sp, color = Sub)
                 }

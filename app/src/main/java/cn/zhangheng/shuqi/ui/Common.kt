@@ -53,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.zhangheng.shuqi.data.BottleFlow
+import cn.zhangheng.shuqi.data.BottleFlowType
 import cn.zhangheng.shuqi.data.StockLine
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -122,6 +124,28 @@ fun money(v: Double): String =
 fun money2(v: Double): String = String.format(Locale.CHINA, "%,.2f", v)
 
 fun moneyPlain(v: Double): String = String.format(Locale.CHINA, "%,.0f", v)
+
+/**
+ * 瓶进出那一行文字：「买 4 · ¥720　退 1 · ¥180」这种。
+ * 只看数量不为 0 的项；没填钱的项只写数量，免得满屏「¥0」。
+ */
+private fun flowPart(verb: String, qty: Int, amount: Double): String =
+    if (amount > 0.001) "$verb $qty · ¥${money(amount)}" else "$verb $qty"
+
+fun bottleFlowText(f: BottleFlowType): String = buildList {
+    if (f.buyQty > 0) add(flowPart("买", f.buyQty, f.buyAmount))
+    if (f.backQty > 0) add(flowPart("退", f.backQty, f.backAmount))
+    if (f.depositQty > 0) add(flowPart("押", f.depositQty, f.depositAmount))
+    if (f.sellQty > 0) add(flowPart("卖", f.sellQty, f.sellAmount))
+}.joinToString("　")
+
+/** 同上，不分瓶种时的合计 */
+fun bottleFlowText(flow: BottleFlow): String = buildList {
+    if (flow.buyQty > 0) add(flowPart("买", flow.buyQty, flow.buyAmount))
+    if (flow.backQty > 0) add(flowPart("退", flow.backQty, flow.backAmount))
+    if (flow.depositQty > 0) add(flowPart("押", flow.depositQty, flow.depositAmount))
+    if (flow.sellQty > 0) add(flowPart("卖", flow.sellQty, flow.sellAmount))
+}.joinToString("　")
 
 fun dateTime(ts: Long): String = SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(ts))
 

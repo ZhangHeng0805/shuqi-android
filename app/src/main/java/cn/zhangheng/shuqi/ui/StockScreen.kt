@@ -99,13 +99,43 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 val flow = remember(rev, DataRev.v) { Repo.bottleFlow(todayStart(), Long.MAX_VALUE) }
-                Text(
-                    if (flow.isEmpty) "今天还没有瓶进出"
-                    else "今天：买 ${flow.buyQty} · 退 ${flow.backQty} · 押 ${flow.depositQty} · " +
-                        "卖 ${flow.sellQty}　净 ${if (flow.net >= 0) "+" else "−"}¥${money2(kotlin.math.abs(flow.net))}",
-                    fontSize = 11.sp,
-                    color = if (flow.isEmpty) Sub else Ink2
-                )
+                if (flow.isEmpty) {
+                    Text("今天还没有瓶进出", fontSize = 11.sp, color = Sub)
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("今天", fontSize = 11.sp, color = Sub)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "净 ${if (flow.net >= 0) "+" else "−"}¥${money2(kotlin.math.abs(flow.net))}",
+                            fontSize = 11.sp,
+                            color = if (flow.net >= 0) Ok else Warn,
+                            style = TNUM
+                        )
+                    }
+                    // 按瓶种拆开，大瓶小瓶各一行
+                    if (flow.types.isEmpty()) {
+                        Text(bottleFlowText(flow), fontSize = 11.sp, color = Ink2, lineHeight = 16.sp, style = TNUM)
+                    } else {
+                        flow.types.forEach { ft ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(ft.typeName, fontSize = 11.sp, color = Sub, lineHeight = 16.sp, modifier = Modifier.width(34.dp))
+                                Text(
+                                    bottleFlowText(ft),
+                                    fontSize = 11.sp,
+                                    color = Ink2,
+                                    lineHeight = 16.sp,
+                                    style = TNUM,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             stock.forEach { s ->

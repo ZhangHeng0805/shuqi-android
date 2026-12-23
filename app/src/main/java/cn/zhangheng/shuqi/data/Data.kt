@@ -184,7 +184,9 @@ data class BottleFlow(
     val depositQty: Int = 0,
     val depositAmount: Double = 0.0,
     val sellQty: Int = 0,
-    val sellAmount: Double = 0.0
+    val sellAmount: Double = 0.0,
+    /** 按瓶种拆开的明细（大瓶在前），给首页那几行用 */
+    val byType: List<BottleFlowType> = emptyList()
 ) {
     /** 买瓶 + 退瓶 花出去的钱 */
     val payOut: Double get() = buyAmount + backAmount
@@ -197,6 +199,31 @@ data class BottleFlow(
 
     val qtyIn: Int get() = buyQty + backQty
     val qtyOut: Int get() = depositQty + sellQty
+
+    val isEmpty: Boolean
+        get() = buyQty == 0 && backQty == 0 && depositQty == 0 && sellQty == 0
+
+    /** 按瓶种拆开的明细，只留真有动过的；大瓶在前 */
+    val types: List<BottleFlowType> get() = byType.filter { !it.isEmpty }
+}
+
+/**
+ * [BottleFlow] 里某一种瓶的进出，口径跟总数一致，只是把瓶种分开。
+ */
+data class BottleFlowType(
+    val typeName: String = "",
+    val buyQty: Int = 0,
+    val buyAmount: Double = 0.0,
+    val backQty: Int = 0,
+    val backAmount: Double = 0.0,
+    val depositQty: Int = 0,
+    val depositAmount: Double = 0.0,
+    val sellQty: Int = 0,
+    val sellAmount: Double = 0.0
+) {
+    val takeIn: Double get() = depositAmount + sellAmount
+    val payOut: Double get() = buyAmount + backAmount
+    val net: Double get() = takeIn - payOut
 
     val isEmpty: Boolean
         get() = buyQty == 0 && backQty == 0 && depositQty == 0 && sellQty == 0
