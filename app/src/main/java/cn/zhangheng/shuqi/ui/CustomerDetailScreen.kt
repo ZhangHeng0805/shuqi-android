@@ -457,6 +457,11 @@ fun CustomerDetailScreen(
                                         fontSize = 11.sp,
                                         color = if (b.credit > 0.001 && !b.settled) Warn else Ok
                                     )
+                                    // 钱结清了不等于瓶回来了：这单卖出去的空瓶还没收回时单独标一行，
+                                    // 不然客户详情上面写着欠瓶、下面每单都「已现结」，看着自相矛盾
+                                    if (b.dueQty > 0) {
+                                        Text("欠瓶 ${b.dueQty} 只", fontSize = 10.5.sp, color = Warn)
+                                    }
                                     if (b.repaid > 0.001) {
                                         Text("后收 ¥${money2(b.repaid)}", fontSize = 10.sp, color = Sub)
                                     }

@@ -694,6 +694,7 @@ fun ReportScreen(
                                     fontSize = 10.5.sp,
                                     color = if (b.credit > 0.001 && !b.settled) Warn else Ok
                                 )
+                                // 钱清了瓶没还，单独标一行
                                 if (b.dueQty > 0) {
                                     Text(
                                         "欠瓶 ${b.dueQty} 只",
