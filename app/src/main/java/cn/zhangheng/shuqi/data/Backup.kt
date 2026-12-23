@@ -491,6 +491,24 @@ object Backup {
     }
 
     /**
+     * 两段备注合并：留着原来的，把对面多出来的短句接在后面，重复的不再写第二遍。
+     * 客户合并（合并导入）时用，免得两边的备注谁把谁盖掉。
+     */
+    private fun mergeNote(old: String, add: String): String {
+        val o = old.trim()
+        val a = add.trim()
+        if (a.isEmpty() || a == o) return o
+        if (o.isEmpty()) return a
+        if (o.contains(a)) return o
+        if (a.contains(o)) return a
+        val seps = charArrayOf('；', ';', '、', '\n')
+        val keys = o.split(*seps).map { it.trim() }.filter { it.isNotEmpty() }
+        val extra = a.split(*seps).map { it.trim() }
+            .filter { part -> part.isNotEmpty() && keys.none { k -> k.contains(part) || part.contains(k) } }
+        return if (extra.isEmpty()) o else o + "；" + extra.joinToString("；")
+    }
+
+    /**
      * 自动快照：覆盖导入前 / 每天首次打开时留一份整库备份，存在应用私有目录，只留最近 5 份。
      *
      * 存成 gzip：几万单的备份是几 MB 的 JSON，压完只剩十分之一，
@@ -623,6 +641,8 @@ object Backup {
         var newAdjs = 0
         var newCash = 0
         var skipped = 0
+        // 合并时「记录本身已经有了、但它身上的明细更全」补进去的条数
+        var mergedDetails = 0
         // 进度条的分母：这份文件里总共有多少条
         val grandTotal = listOf(
             "customers", "bills", "emptyReturns", "repays",
@@ -758,8 +778,20 @@ object Backup {
                 val exist = custByName[name] ?: 0L
                 if (exist > 0L) {
                     if (!note.isNullOrBlank()) {
-                        val cv = ContentValues().apply { put("note", note) }
-                        db.update("customer", cv, "id=? AND note=''", arrayOf(exist.toString()))
+                        // 合并同一户：备注不能只在「原来空着」时才写，两边都写了就把内容并起来
+                        val old = db.rawQuery(
+                            "SELECT note FROM customer WHERE id=?", arrayOf(exist.toString())
+                        ).use { if (it.moveToFirst()) it.getString(0) else "" }
+                        val merged = mergeNote(old ?: "", note)
+                        if (merged != (old ?: "")) {
+                            db.update(
+                                "customer",
+                                ContentValues().apply { put("note", merged) },
+                                "id=?",
+                                arrayOf(exist.toString())
+                            )
+                            mergedDetails++
+                        }
                     }
                     return exist
                 }
@@ -772,6 +804,179 @@ object Backup {
                 val id = db.insert("customer", null, cv)
                 if (id > 0L) custByName[name] = id
                 return id
+            }
+
+            /**
+             * 同一张单两边都有时（合并导入）：单子本身不重开，但对面这张单上的明细要补齐——
+             * 瓶种缺的加上、同瓶种只数更大的取大的，额外收费/收回空瓶/押卖断按内容判重后补。
+             * 补完把单子金额按明细重算一遍，欠款、报表才不会和明细对不上。
+             */
+            fun mergeBillDetail(billId: Long, cid: Long, ts: Long, o: JSONObject) {
+                o.optJSONArray("items")?.let { items ->
+                    for (k in 0 until items.length()) {
+                        val it0 = items.getJSONObject(k)
+                        val qty = it0.optInt("qty")
+                        if (qty <= 0) continue
+                        val price = it0.optDouble("price", 0.0)
+                        val tid = typeId(it0.optString("type"), sell = price)
+                        val have = db.rawQuery(
+                            "SELECT qty FROM bill_item WHERE bill_id=? AND type_id=?",
+                            arrayOf(billId.toString(), tid.toString())
+                        ).use { if (it.moveToFirst()) it.getInt(0) else -1 }
+                        when {
+                            have < 0 -> {
+                                db.insert("bill_item", null, ContentValues().apply {
+                                    put("bill_id", billId)
+                                    put("type_id", tid)
+                                    put("qty", qty)
+                                    put("unit_price", price)
+                                })
+                                mergedDetails++
+                            }
+                            have < qty -> {
+                                db.execSQL(
+                                    "UPDATE bill_item SET qty=? WHERE bill_id=? AND type_id=?",
+                                    arrayOf<Any>(qty, billId, tid)
+                                )
+                                mergedDetails++
+                            }
+                        }
+                    }
+                }
+                o.optJSONArray("extras")?.let { extras ->
+                    for (k in 0 until extras.length()) {
+                        val xo = extras.getJSONObject(k)
+                        val amt = xo.optDouble("amount", 0.0)
+                        if (amt <= 0.0) continue
+                        val nm = xo.optString("name", "额外收费")
+                        val dup = db.rawQuery(
+                            "SELECT COUNT(*) FROM bill_extra WHERE bill_id=? AND name=? AND amount=?",
+                            arrayOf(billId.toString(), nm, amt.toString())
+                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                        if (dup > 0) continue
+                        db.insert("bill_extra", null, ContentValues().apply {
+                            put("bill_id", billId)
+                            put("name", nm)
+                            put("amount", amt)
+                            put("sort", k)
+                        })
+                        mergedDetails++
+                    }
+                }
+                o.optJSONArray("empties")?.let { empties ->
+                    for (k in 0 until empties.length()) {
+                        val eo = empties.getJSONObject(k)
+                        val qty = eo.optInt("qty")
+                        if (qty <= 0) continue
+                        val tid = typeId(eo.optString("type"))
+                        val dup = db.rawQuery(
+                            "SELECT COUNT(*) FROM empty_return WHERE bill_id=? AND type_id=? AND qty=?",
+                            arrayOf(billId.toString(), tid.toString(), qty.toString())
+                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                        if (dup > 0) continue
+                        db.insert("empty_return", null, ContentValues().apply {
+                            put("customer_id", cid)
+                            put("type_id", tid)
+                            put("qty", qty)
+                            put("ts", ts)
+                            put("bill_id", billId)
+                        })
+                        mergedDetails++
+                    }
+                }
+                o.optJSONArray("bottles")?.let { btls ->
+                    for (k in 0 until btls.length()) {
+                        val bo = btls.getJSONObject(k)
+                        val qty = bo.optInt("qty")
+                        if (qty <= 0) continue
+                        val tid = typeId(bo.optString("type"))
+                        val kind = bo.optString("kind", "押瓶")
+                        val dup = db.rawQuery(
+                            "SELECT COUNT(*) FROM bill_bottle WHERE bill_id=? AND type_id=? AND kind=? AND qty=?",
+                            arrayOf(billId.toString(), tid.toString(), kind, qty.toString())
+                        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+                        if (dup > 0) continue
+                        db.insert("bill_bottle", null, ContentValues().apply {
+                            put("bill_id", billId)
+                            put("type_id", tid)
+                            put("kind", kind)
+                            put("qty", qty)
+                        })
+                        if (!newShape) {
+                            db.execSQL(
+                                "UPDATE bill_item SET qty=qty+? WHERE bill_id=? AND type_id=?",
+                                arrayOf<Any>(qty, billId, tid)
+                            )
+                            db.rawQuery(
+                                "SELECT 1 FROM bill_item WHERE bill_id=? AND type_id=?",
+                                arrayOf(billId.toString(), tid.toString())
+                            ).use { ic ->
+                                if (!ic.moveToFirst()) {
+                                    db.execSQL(
+                                        "INSERT INTO bill_item(bill_id,type_id,qty,unit_price)" +
+                                            " VALUES(?,?,?,(SELECT COALESCE(sell_price,0)" +
+                                            " FROM bottle_type WHERE id=?))",
+                                        arrayOf<Any>(billId, tid, qty, tid)
+                                    )
+                                }
+                            }
+                        }
+                        mergedDetails++
+                    }
+                }
+                // 明细动过了，单子金额按「明细 + 额外收费」重算，欠款 = 总额 - 已收
+                val sum = db.rawQuery(
+                    """SELECT (SELECT COALESCE(SUM(qty*unit_price),0) FROM bill_item WHERE bill_id=?)
+                       + (SELECT COALESCE(SUM(amount),0) FROM bill_extra WHERE bill_id=?)""",
+                    arrayOf(billId.toString(), billId.toString())
+                ).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+                if (sum > 0.0) {
+                    db.execSQL(
+                        "UPDATE bill SET total=?, credit=MAX(0,?-cash-wechat-alipay) WHERE id=?",
+                        arrayOf<Any>(sum, sum, billId)
+                    )
+                }
+            }
+
+            /** 同一次充气两边都有：按瓶种补进缺的明细，只数取大的，价格别把已有的冲掉 */
+            fun mergeFillDetail(fillId: Long, o: JSONObject) {
+                o.optJSONArray("items")?.let { items ->
+                    for (k in 0 until items.length()) {
+                        val io = items.getJSONObject(k)
+                        val qin = io.optInt("in")
+                        val qout = io.optInt("out")
+                        if (qin <= 0 && qout <= 0) continue
+                        val price = io.optDouble("price", 0.0)
+                        val tid = typeId(io.optString("type"))
+                        val have = db.rawQuery(
+                            "SELECT id,qty_in,qty_out FROM fill_item WHERE fill_id=? AND type_id=?",
+                            arrayOf(fillId.toString(), tid.toString())
+                        ).use {
+                            if (it.moveToFirst()) Triple(it.getLong(0), it.getInt(1), it.getInt(2)) else null
+                        }
+                        if (have == null) {
+                            db.insert("fill_item", null, ContentValues().apply {
+                                put("fill_id", fillId)
+                                put("type_id", tid)
+                                put("qty_in", qin)
+                                put("qty_out", qout)
+                                put("unit_price", price)
+                            })
+                            mergedDetails++
+                        } else {
+                            val (id, hin, hout) = have
+                            if (qin > hin || qout > hout) {
+                                db.execSQL(
+                                    "UPDATE fill_item SET qty_in=?,qty_out=?," +
+                                        "unit_price=CASE WHEN unit_price>0 THEN unit_price ELSE ? END" +
+                                        " WHERE id=?",
+                                    arrayOf<Any>(maxOf(qin, hin), maxOf(qout, hout), price, id)
+                                )
+                                mergedDetails++
+                            }
+                        }
+                    }
+                }
             }
 
             root.optJSONArray("types")?.let { arr ->
@@ -855,6 +1060,15 @@ object Backup {
                         val ts = o.optLong("ts", System.currentTimeMillis())
                         val seen = billTsByCust.getOrPut(cid) { HashSet() }
                         if (!seen.add(ts)) {
+                            // 同一张单（同客户同时间）两边都有：不重开单，但对面这单上的明细要补齐
+                            val eid = billKey["$cid|$ts"] ?: db.rawQuery(
+                                "SELECT id FROM bill WHERE customer_id=? AND ts=? ORDER BY id LIMIT 1",
+                                arrayOf(cid.toString(), ts.toString())
+                            ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+                            if (eid > 0L) {
+                                billKey["$cid|$ts"] = eid
+                                mergeBillDetail(eid, cid, ts, o)
+                            }
                             skipped++
                             continue
                         }
@@ -1040,6 +1254,12 @@ object Backup {
                         tick("正在写入 ${label(FILLS)}")
                         val amount = o.optDouble("amount", 0.0)
                         if (!fillKeys.add("$ts|$amount")) {
+                            // 同一次充气两边都有：这趟进了/出了几瓶也要合并，别整笔丢掉
+                            val efid = db.rawQuery(
+                                "SELECT id FROM fill WHERE ts=? AND amount=? LIMIT 1",
+                                arrayOf(ts.toString(), amount.toString())
+                            ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+                            if (efid > 0L) mergeFillDetail(efid, o)
                             skipped++
                             continue
                         }
@@ -1216,6 +1436,7 @@ object Backup {
             if (newAdjs > 0) append("、库存调整 $newAdjs 条")
             if (newCash > 0) append("、记账 $newCash 条")
             if (skipped > 0) append("，跳过重复 $skipped 条")
+            if (mergedDetails > 0) append("，补明细 $mergedDetails 条")
         }
         return Result(true, msg, newCustomers, newBills, newRepays, newFills, newOpenings, skipped, newCash, newAdjs)
     }
