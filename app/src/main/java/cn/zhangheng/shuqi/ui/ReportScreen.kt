@@ -642,18 +642,27 @@ fun ReportScreen(
                     billFilter == "已结清"
                 ) { billFilter = "已结清" }
             }
-            // 筛选后的统计：单数、瓶数（分瓶种）、金额、未结、未还瓶
+            // 筛选后的统计：单数、瓶数（分瓶种）、未还瓶；钱拆成应收/实收/未结三栏
             val shownQty = shown.sumOf { it.qty }
             val shownMix = remember(shown) { Repo.billQtyMix(shown.map { it.id }) }
+            // 实收按「应收 − 未结」算：这样三栏一定对得上，也不会漏掉补收/找零的单
+            val shownGot = (shownSum - shownOpen).coerceAtLeast(0.0)
             Text(
                 "共 ${shown.size} 单　$shownQty 只" +
                     (if (shownMix.isNotBlank()) "（$shownMix）" else "") +
-                    "　合计 ¥${money2(shownSum)}" +
-                    if (shownOpen > 0.001) "　未结 ¥${money2(shownOpen)}" else "" +
                     if (shownDueQty > 0) "　欠瓶 $shownDueQty 只" else "",
                 fontSize = 11.sp,
                 color = Sub
             )
+            Spacer(Modifier.height(7.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) { KV("应收", "¥${money2(shownSum)}") }
+                Box(Modifier.weight(1f)) { KV("实收", "¥${money2(shownGot)}", Ok) }
+                Box(Modifier.weight(1f)) {
+                    KV("未结", "¥${money2(shownOpen)}", if (shownOpen > 0.001) Warn else InkDark)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             if (shown.isEmpty()) {
                 Hint("这一类里没有单子。", Ink2, Color(0xFFF1F3F7))
             }
