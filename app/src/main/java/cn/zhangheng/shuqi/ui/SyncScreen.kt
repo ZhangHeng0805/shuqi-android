@@ -64,6 +64,8 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
     var scan by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 这台手机叫什么（系统设备名/型号），主机客机都靠它让对方认出是谁
+    val devLabel = remember { cn.zhangheng.shuqi.net.DeviceName.label(ctx) }
 
     // ---- 主机 ----
     val picked = remember { mutableStateListOf<String>().apply { addAll(Backup.ALL) } }
@@ -80,6 +82,8 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var pendingJson by remember { mutableStateOf<String?>(null) }
     var pendingFrom by remember { mutableStateOf("") }
+    // 数据是从哪台手机上拉来的（对面写进 X-Device 头的设备名），认不出就留空
+    var pendingFromName by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf<String?>(null) }
     // 导完弹一个明显的完成提示，别让人猜到底成没成
     var doneMsg by remember { mutableStateOf<String?>(null) }
@@ -126,7 +130,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         val s = LanServer({ step ->
             // 数据在发出去之前就加密好：同一 Wi-Fi 抓包也只是一串密文
             cn.zhangheng.shuqi.data.BackupCrypto.encrypt(Backup.exportJson(picked.toSet(), step), key)
-        }, key) { ph, d, t -> hostBridge(TaskProgress(ph, d, t)) }
+        }, key, { ph, d, t -> hostBridge(TaskProgress(ph, d, t)) }, devLabel)
         val ip = s.start(
             onEvent = { line ->
                 logs.add(0, line)
@@ -167,17 +171,26 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         msg = null
         recvProg = TaskProgress("正在连接对面的手机…", 0, 0)
         pendingFrom = url.substringAfter("http://").substringBefore("/")
+        pendingFromName = ""
         val key = url.substringAfter("k=", "").substringBefore("&")
+        // 顺手把自己的名字（设备名）带上，主机那边才知道是谁来取的
+        val reqUrl = url + (if (url.contains('?')) "&" else "?") +
+            "d=" + cn.zhangheng.shuqi.net.DeviceName.encode(devLabel)
         scope.launch {
             // 下载、判密文、解口令（PBKDF2 六万次迭代）全在 IO 线程做完再回主线程
             val res = withContext(Dispatchers.IO) {
+                var fromName = ""
                 val text = try {
-                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    val conn = (URL(reqUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 5000
                         readTimeout = 30000
                         requestMethod = "GET"
                     }
                     val code = conn.responseCode
+                    // 主机把它的设备名放在响应头里，认一眼是哪台手机，不用靠猜 IP
+                    fromName = runCatching {
+                        cn.zhangheng.shuqi.net.DeviceName.decode(conn.getHeaderField("X-Device"))
+                    }.getOrDefault("")
                     val stream = if (code == 200) conn.inputStream else conn.errorStream
                     // 边上边报进度：几万单的备份有几百 KB 到几 MB，一次 readText 会像卡死
                     val buf = ByteArray(32 * 1024)
@@ -220,11 +233,12 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                         ) else Triple(plain, key, null)
                     }
                     else -> Triple(text, "", null)
-                }
+                } to fromName
             }
-            val plain = res.first
-            val okKey = res.second
-            val err = res.third
+            val plain = res.first.first
+            val okKey = res.first.second
+            val err = res.first.third
+            pendingFromName = res.second
             loading = false
             recvProg = null
             if (err != null) {
@@ -429,6 +443,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                         color = Sub,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(4.dp))
+                    // 让用户知道对面扫码后会看到这台叫什么，两台一对就知道没连错
+                    Text(
+                        "本机：$devLabel　（客机那边会显示这个名字）",
+                        fontSize = 10.5.sp,
+                        color = Sub,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     if (hostCode.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Hint(
@@ -506,6 +528,13 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                     Ink2,
                     Color(0xFFF4F6FA)
                 )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "本机：$devLabel　（拉数据时主机那边会显示这个名字）",
+                    fontSize = 10.5.sp,
+                    color = Sub,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             val m = msg
@@ -576,7 +605,13 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         var confirmOver by remember(json) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { pendingJson = null; pendingKey = "" },
-            title = { Text("从 $pendingFrom 收到数据", fontSize = 16.sp) },
+            title = {
+                Text(
+                    if (pendingFromName.isBlank()) "从 $pendingFrom 收到数据"
+                    else "从 $pendingFrom（$pendingFromName）收到数据",
+                    fontSize = 16.sp
+                )
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(info, fontSize = 12.sp, color = Ink2, lineHeight = 18.sp)

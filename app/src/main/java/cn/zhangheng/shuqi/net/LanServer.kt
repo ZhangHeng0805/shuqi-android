@@ -23,7 +23,9 @@ import java.util.Locale
 class LanServer(
     private val payload: (Step?) -> String,
     private val key: String = "",
-    private val onProgress: Step? = null
+    private val onProgress: Step? = null,
+    /** 本机的名字（型号/设备名），发给客机，让它知道数据是从哪台上拉走的 */
+    private val deviceName: String = ""
 ) {
 
     private var server: ServerSocket? = null
@@ -41,7 +43,7 @@ class LanServer(
 
     /**
      * @param onEvent  过程日志，页面上滚一条条小字用它
-     * @param onServed 真的把整份数据写完并关掉服务之后回调，参数是对面的地址；
+     * @param onServed 真的把整份数据写完并关掉服务之后回调，参数是「对方的地址（设备名）」；
      *                 页面据此把二维码标成「已作废」，别让人再拿这张码去扫
      */
     fun start(onEvent: (String) -> Unit, onServed: (String) -> Unit = {}): String? {
@@ -108,12 +110,18 @@ class LanServer(
         val parts = first.split(" ")
         val path = parts.getOrNull(1) ?: return
         val remote = client.inetAddress?.hostAddress ?: "对方"
+        // 客机取数据时会把名字塞在 d= 里；老版本不带这个参数，就只显示 IP
+        val peer = DeviceName.decode(
+            path.substringAfter('?', "").split('&').firstOrNull { it.startsWith("d=") }
+                ?.removePrefix("d=")
+        )
+        val remoteLabel = if (peer.isBlank()) remote else "$remote（$peer）"
         val ok = path.startsWith("/b") && path.contains("t=$token") &&
             (key.isBlank() || path.contains("k=$key"))
 
         if (!ok) {
             write(client, 404, "{\"error\":\"not found\"}")
-            onEvent("$remote 连上来了，但地址/token 不对，已经拒绝（收到 $path）")
+            onEvent("$remoteLabel 连上来了，但地址/token 不对，已经拒绝（收到 $path）")
             return
         }
         // 打包这一段算整体进度的前 40%，写网络算后 60%，进度条只往前走
@@ -124,8 +132,8 @@ class LanServer(
         write(client, 200, body, onProgress)
         // 到这儿数据已经整份写进 socket 了：这张码从此刻起作废
         served = true
-        onEvent("已经把备份发给 $remote，客机那边选完合并或覆盖就会自己导进去")
-        onServed(remote)
+        onEvent("已经把备份发给 $remoteLabel，客机那边选完合并或覆盖就会自己导进去")
+        onServed(remoteLabel)
         // 只发一次：发完就关，别让服务一直开着等人来取
         running = false
         try {
@@ -140,6 +148,10 @@ class LanServer(
             append("HTTP/1.1 $code OK\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ${bytes.size}\r\n")
+            // 告诉客机数据是从哪台手机上拉走的（中文名要转义，HTTP 头只能是 ASCII）
+            if (deviceName.isNotBlank()) {
+                append("X-Device: " + DeviceName.encode(deviceName) + "\r\n")
+            }
             append("Connection: close\r\n")
             append("\r\n")
         }
