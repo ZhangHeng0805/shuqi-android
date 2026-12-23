@@ -1311,14 +1311,22 @@ object Repo {
     }
 
     /** 充气记录：气站、金额、付了多少、带了什么瓶 */
-    fun fills(limit: Int = 20): List<FillRow> {
+    fun fills(
+        limit: Int = 20,
+        from: Long = 0L,
+        to: Long = Long.MAX_VALUE
+    ): List<FillRow> {
+        val conds = mutableListOf<String>()
+        if (from > 0L) conds += "f.ts>=$from"
+        if (to != Long.MAX_VALUE) conds += "f.ts<$to"
+        val where = if (conds.isEmpty()) "" else "WHERE " + conds.joinToString(" AND ")
         val out = mutableListOf<FillRow>()
         r().rawQuery(
             """SELECT f.id,f.ts,f.station,f.amount,f.paid,f.credit,f.note,
                  (SELECT GROUP_CONCAT(t.name||' 充'||i.qty_in||' 带'||i.qty_out,'，')
                     FROM fill_item i JOIN bottle_type t ON t.id=i.type_id
                     WHERE i.fill_id=f.id) AS items
-               FROM fill f ORDER BY f.ts DESC LIMIT $limit""",
+               FROM fill f $where ORDER BY f.ts DESC LIMIT $limit""",
             null
         ).use { c ->
             while (c.moveToNext()) {

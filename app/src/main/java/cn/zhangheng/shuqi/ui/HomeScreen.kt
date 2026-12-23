@@ -43,6 +43,7 @@ import cn.zhangheng.shuqi.BuildConfig
 import cn.zhangheng.shuqi.data.BillRow
 import cn.zhangheng.shuqi.data.CustomerBrief
 import cn.zhangheng.shuqi.data.DayReport
+import cn.zhangheng.shuqi.data.FillRow
 import cn.zhangheng.shuqi.data.RepayFlow
 import cn.zhangheng.shuqi.data.Repo
 import cn.zhangheng.shuqi.util.CallWatch
@@ -369,9 +370,13 @@ fun HomeScreen(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        SmallKV("充气费", "¥${money2(rep.fillAmount)}", Violet)
-                        SmallKV("已付气站", "¥${money2(rep.fillPaid)}", Ok)
-                        SmallKV("欠气站", "¥${money2(rep.fillCredit)}", if (rep.fillCredit > 0) Warn else InkDark)
+                        SmallKV("充气费", "¥${money2(rep.fillAmount)}", Violet,
+                            onClick = { moneyKind = 4 })
+                        SmallKV("已付气站", "¥${money2(rep.fillPaid)}", Ok,
+                            onClick = { moneyKind = 5 })
+                        SmallKV("欠气站", "¥${money2(rep.fillCredit)}",
+                            if (rep.fillCredit > 0) Warn else InkDark,
+                            onClick = { moneyKind = 6 })
                     }
                 }
 
@@ -645,14 +650,28 @@ private fun SmallKV(
     value: String,
     valueColor: Color = InkDark,
     modifier: Modifier = Modifier,
-    align: TextAlign = TextAlign.Start
+    align: TextAlign = TextAlign.Start,
+    /** 给了就整格可点，跟上面的大金额一样带小箭头 */
+    onClick: (() -> Unit)? = null
 ) {
-    Column(modifier, horizontalAlignment = when (align) {
-        TextAlign.End -> Alignment.End
-        TextAlign.Center -> Alignment.CenterHorizontally
-        else -> Alignment.Start
-    }) {
-        Text(key, fontSize = 10.5.sp, color = Sub, maxLines = 1)
+    Column(
+        modifier
+            .then(
+                if (onClick == null) Modifier
+                else Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onClick() }
+            ),
+        horizontalAlignment = when (align) {
+            TextAlign.End -> Alignment.End
+            TextAlign.Center -> Alignment.CenterHorizontally
+            else -> Alignment.Start
+        }
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(key, fontSize = 10.5.sp, color = Sub, maxLines = 1)
+            if (onClick != null) Text(" ›", fontSize = 10.5.sp, color = Blue)
+        }
         Spacer(Modifier.height(1.dp))
         Text(
             value,
@@ -665,11 +684,12 @@ private fun SmallKV(
     }
 }
 
-/** 首页金额点开后的来源数据：卖气看单、实收看收款笔、未结看欠款客户 */
+/** 首页金额点开后的来源数据：卖气看单、实收看收款笔、未结看欠款客户、充气看气站记录 */
 private data class MoneySource(
     val bills: List<BillRow> = emptyList(),
     val repays: List<RepayFlow> = emptyList(),
-    val debtors: List<CustomerBrief> = emptyList()
+    val debtors: List<CustomerBrief> = emptyList(),
+    val fills: List<FillRow> = emptyList()
 )
 
 /** kind：1 卖气、2 实收、3 挂账未结；day 是统计的那天 0 点，isToday 只影响几句措辞 */
@@ -685,10 +705,10 @@ private fun MoneySourceDialog(
     val dayEnd = start + 86400000L
     // 明细可能上百行，放 IO 线程查，弹窗先出「查一下…」，点开不卡
     val d = query(DataRev.v, kind, start) {
-        if (kind == 3) {
-            MoneySource(debtors = Repo.customers("").filter { it.debt > 0.001 })
-        } else {
-            MoneySource(
+        when (kind) {
+            3 -> MoneySource(debtors = Repo.customers("").filter { it.debt > 0.001 })
+            4, 5, 6 -> MoneySource(fills = Repo.fills(200, start, dayEnd))
+            else -> MoneySource(
                 bills = Repo.bills(null, 300, start, dayEnd),
                 repays = Repo.repaysBetween(start, dayEnd)
             )
@@ -697,12 +717,18 @@ private fun MoneySourceDialog(
     val title = when (kind) {
         1 -> "卖气"
         2 -> "实收"
-        else -> "挂账未结"
+        3 -> "挂账未结"
+        4 -> "充气费"
+        5 -> "已付气站"
+        else -> "欠气站"
     }
     val total = when (kind) {
         1 -> rep.saleTotal
         2 -> rep.cash + rep.wechat + rep.alipay + rep.repayTotal
-        else -> rep.debtTotal
+        3 -> rep.debtTotal
+        4 -> rep.fillAmount
+        5 -> rep.fillPaid
+        else -> rep.fillCredit
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -722,7 +748,8 @@ private fun MoneySourceDialog(
                     when (kind) {
                         1 -> SaleSourceBody(data, isToday)
                         2 -> CashSourceBody(data, rep, isToday)
-                        else -> DebtSourceBody(data, rep, isToday)
+                        3 -> DebtSourceBody(data, rep, isToday)
+                        else -> ChargeSourceBody(data, kind, isToday)
                     }
                 }
             }
@@ -849,6 +876,74 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     Spacer(Modifier.height(10.dp))
     Text(
         "按单看每单当场收了多少：点「卖气」；要按天、按月看：报表 › 概览。",
+        fontSize = 10.5.sp,
+        color = Sub,
+        lineHeight = 15.sp
+    )
+}
+
+@Composable
+private fun ChargeSourceBody(d: MoneySource, kind: Int, isToday: Boolean) {
+    val sumAmount = d.fills.sumOf { it.amount }
+    val sumPaid = d.fills.sumOf { it.paid }
+    val sumCredit = d.fills.sumOf { it.credit }
+    Text(
+        (if (isToday) "今天" else "这天") + "充了 ${d.fills.size} 次气：" +
+            "气站要 ¥${money2(sumAmount)}，当场付了 ¥${money2(sumPaid)}，" +
+            "剩下 ¥${money2(sumCredit)} 挂在欠气站。",
+        fontSize = 11.sp,
+        color = Sub,
+        lineHeight = 16.sp
+    )
+    if (d.fills.isEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text("这一天没去气站。", fontSize = 12.sp, color = Sub)
+        return
+    }
+    d.fills.take(60).forEach { f ->
+        Spacer(Modifier.height(7.dp))
+        Divider()
+        Spacer(Modifier.height(7.dp))
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    f.station.ifBlank { "没写气站" },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${timeOnly(f.ts)}" +
+                        (if (f.items.isNotBlank()) "　${f.items}" else "") +
+                        (if (f.note.isNotBlank()) "　${f.note}" else ""),
+                    fontSize = 10.5.sp,
+                    color = Sub,
+                    lineHeight = 15.sp
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                // 点哪一栏就突出哪一栏：充气费看总额，已付看现付，欠气站看还欠的
+                val (v, c) = when (kind) {
+                    4 -> f.amount to Violet
+                    5 -> f.paid to Ok
+                    else -> f.credit to if (f.credit > 0.001) Warn else InkDark
+                }
+                Text("¥${money2(v)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c)
+                Text(
+                    "已付 ¥${money(f.paid)} · 欠 ¥${money(f.credit)}",
+                    fontSize = 9.5.sp,
+                    color = Sub,
+                    lineHeight = 13.sp
+                )
+            }
+        }
+    }
+    if (d.fills.size > 60) {
+        Spacer(Modifier.height(8.dp))
+        Text("只列最近 60 次，其余到报表 › 充气里看。", fontSize = 10.5.sp, color = Sub)
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "充气费是气站算的总价；已付是当场结给气站的；欠气站是还没付的那部分。",
         fontSize = 10.5.sp,
         color = Sub,
         lineHeight = 15.sp
