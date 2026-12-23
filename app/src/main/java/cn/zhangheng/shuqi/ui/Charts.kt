@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -74,6 +73,7 @@ fun TrendCard(
             points.forEach { p ->
                 // 只按卖气总额画柱，不再拆「当天挂了多少」，挂账看的是未结余额
                 val f = if (max <= 0) 0f else (p.total / max).toFloat()
+                val isToday = p.dayStart == points.last().dayStart
                 Box(
                     Modifier
                         .weight(1f)
@@ -84,28 +84,23 @@ fun TrendCard(
                         ),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    Column(
-                        Modifier
-                            .width(18.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)),
-                        verticalArrangement = Arrangement.Bottom
-                    ) {
-                        if (f > 0.004f) {
-                            Box(
-                                Modifier
-                                    .weight(f)
-                                    .fillMaxWidth()
-                                    .background(if (p.dayStart == points.last().dayStart) Blue else Blue.copy(alpha = 0.62f))
-                            )
-                        } else {
-                            Box(
-                                Modifier
-                                    .height(3.dp)
-                                    .fillMaxWidth()
-                                    .background(Color(0xFFE9EDF4))
-                            )
-                        }
+                    if (f > 0.004f) {
+                        // 用 fillMaxHeight(占比) 定高；weight 是分「剩余空间」的，
+                        // 一根柱子独占时会直接铺满整高，看着就变成全一样的长条
+                        Box(
+                            Modifier
+                                .width(18.dp)
+                                .fillMaxHeight(f.coerceAtLeast(0.035f))
+                                .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                                .background(if (isToday) Blue else Blue.copy(alpha = 0.62f))
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .width(18.dp)
+                                .height(3.dp)
+                                .background(Color(0xFFE9EDF4))
+                        )
                     }
                 }
             }
