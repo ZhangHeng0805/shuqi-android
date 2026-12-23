@@ -516,6 +516,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
 
     // 手动输地址：主机页上二维码下面那串 http://192.168.x.x:port/b?t=… 整段贴进来
     if (manualOpen) {
+        var err by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { manualOpen = false },
             title = { Text("手动输入同步地址", fontSize = 16.sp) },
@@ -523,7 +524,7 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                 Column {
                     OutlinedTextField(
                         value = manualText,
-                        onValueChange = { manualText = it.trim() },
+                        onValueChange = { manualText = it.trim(); err = "" },
                         label = { Text("主机上显示的地址", fontSize = 11.sp) },
                         placeholder = {
                             Text("http://192.168.1.14:8080/b?t=…", fontSize = 11.5.sp)
@@ -535,10 +536,11 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "主机点「开启局域网同步」后，二维码下面会有一行地址，整段贴进来。" +
-                            "一行只能用一次，取完就失效。",
+                        if (err.isNotBlank()) err else
+                            "主机点「开启局域网同步」后，二维码下面会有一行地址，整段贴进来。" +
+                                "一行只能用一次，取完就失效。",
                         fontSize = 11.sp,
-                        color = Sub,
+                        color = if (err.isNotBlank()) Danger else Sub,
                         lineHeight = 16.sp
                     )
                 }
@@ -546,11 +548,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     val u = manualText.trim()
-                    if (!(u.startsWith("http://") && u.contains("/b?t="))) {
-                        msg = "这不是同步地址：要 http:// 开头、带 /b?t= 的那一整串"
-                    } else {
-                        manualOpen = false
-                        fetch(u)
+                    when {
+                        u.isBlank() -> err = "先把它贴进来：http:// 开头、带 /b?t= 的整串"
+                        !(u.startsWith("http://") && u.contains("/b?t=")) ->
+                            err = "这不像同步地址：要 http:// 开头、带 /b?t= 的那一整串"
+                        else -> {
+                            manualOpen = false
+                            fetch(u)
+                        }
                     }
                 }) { Text("取数据") }
             },
