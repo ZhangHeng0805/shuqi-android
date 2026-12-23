@@ -477,7 +477,12 @@ fun CustomerDetailScreen(
                                     Text(dateTime(b.ts), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                     Text(b.summary.ifBlank { "—" }, fontSize = 11.5.sp, color = Sub)
                                     if (b.extra > 0.001) {
-                                        Text("另收 ¥${money2(b.extra)}（管阀、配件这类）", fontSize = 10.5.sp, color = Violet)
+                                        // 把当时写的名目带出来（装管阀 ¥20.00 · 上楼费 ¥10.00），别只写个"这类"
+                                        Text(
+                                            "另收 ¥${money2(b.extra)}" +
+                                                if (b.extraText.isNotBlank()) "（${b.extraText}）" else "",
+                                            fontSize = 10.5.sp, color = Violet, lineHeight = 15.sp
+                                        )
                                     }
                                     if (b.deposit.isNotBlank()) {
                                         Text(b.deposit, fontSize = 10.5.sp, color = Violet)

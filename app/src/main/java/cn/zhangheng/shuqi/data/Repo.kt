@@ -1005,6 +1005,8 @@ object Repo {
               (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE bill_id=b.id) AS ret,
               (SELECT COALESCE(SUM(qty),0) FROM bill_bottle WHERE bill_id=b.id) AS loose,
               COALESCE((SELECT SUM(x.amount) FROM bill_extra x WHERE x.bill_id=b.id),0) AS examt,
+              COALESCE((SELECT GROUP_CONCAT(x.name,'、')
+                 FROM bill_extra x WHERE x.bill_id=b.id),'') AS exs,
               COALESCE((SELECT GROUP_CONCAT(bb.kind||' '||t2.name||' '||bb.qty||' 只',' ')
                  FROM bill_bottle bb JOIN bottle_type t2 ON t2.id=bb.type_id
                  WHERE bb.bill_id=b.id),'') AS bbs
@@ -1019,7 +1021,7 @@ object Repo {
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
                     c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
-                    c.dbl("examt"), c.str("bbs"), c.int("loose")
+                    c.dbl("examt"), c.str("bbs"), c.int("loose"), c.str("exs")
                 )
             }
         }

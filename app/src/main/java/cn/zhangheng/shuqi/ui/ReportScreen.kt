@@ -674,11 +674,21 @@ fun ReportScreen(
                                         .padding(vertical = 1.dp, horizontal = 2.dp)
                                 )
                                 Text(
-                                    "${dateTime(b.ts)}　${b.summary}" +
-                                        (if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else ""),
+                                    "${dateTime(b.ts)}　${b.summary}",
                                     fontSize = 11.sp,
-                                    color = Sub
+                                    color = Sub,
+                                    lineHeight = 16.sp
                                 )
+                                if (b.extra > 0.001) {
+                                    // 额外收费单独一行，把当时写的名目带出来，别只写"这类"
+                                    Text(
+                                        "另收 ¥${money2(b.extra)}" +
+                                            if (b.extraText.isNotBlank()) "（${b.extraText}）" else "",
+                                        fontSize = 10.5.sp,
+                                        color = Violet,
+                                        lineHeight = 15.sp
+                                    )
+                                }
                                 if (b.note.isNotBlank()) {
                                     Text(b.note, fontSize = 10.5.sp, color = Ink2)
                                 }

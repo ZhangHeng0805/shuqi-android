@@ -391,11 +391,20 @@ fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(b.customerName, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${dayTime(b.ts)}　${b.summary}" +
-                                        (if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else ""),
+                                    "${dayTime(b.ts)}　${b.summary}",
                                     fontSize = 11.5.sp,
-                                    color = Sub
+                                    color = Sub,
+                                    lineHeight = 16.sp
                                 )
+                                if (b.extra > 0.001) {
+                                    Text(
+                                        "另收 ¥${money2(b.extra)}" +
+                                            if (b.extraText.isNotBlank()) "（${b.extraText}）" else "",
+                                        fontSize = 10.5.sp,
+                                        color = Violet,
+                                        lineHeight = 15.sp
+                                    )
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
