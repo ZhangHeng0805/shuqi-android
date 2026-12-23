@@ -292,11 +292,21 @@ fun CustomerDetailScreen(
                                 style = TNUM
                             )
                         }
-                    } else {
-                        Text("没有欠款", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
-                    }
-                    if (c.debt > 0.001) {
                         Text("点「收款」记一笔", fontSize = 11.sp, color = Sub)
+                    } else if (c.bottles > 0) {
+                        // 钱清了瓶没还，两个维度写在一句里，别只写「没有欠款」让人以为全清了
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("钱已结清", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
+                            Text(" · ", fontSize = 14.sp, color = Sub)
+                            Text(
+                                "还欠 ${c.bottles} 只瓶",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Warn
+                            )
+                        }
+                    } else {
+                        Text("钱和瓶都结清了", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
                     }
                 }
                 Spacer(Modifier.height(9.dp))
