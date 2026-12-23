@@ -46,6 +46,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     var adjFor by remember { mutableStateOf<Pair<BottleType, String>?>(null) }
     // 买瓶 / 退瓶 / 押瓶 / 卖瓶 的录入弹窗，null 表示没打开
     var moveKind by remember { mutableStateOf<String?>(null) }
+    // 左滑删掉的候选，点了「删除」先问一句再真删
+    var delAdj by remember { mutableStateOf<StockAdj?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -205,10 +207,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                         AdjCard(a)
                     } else {
                         SwipeDelete(
-                            onDelete = {
-                                Repo.deleteStockAdj(a.id)
-                                rev++
-                            }) {
+                            onDelete = { delAdj = a }) {
                             AdjCard(a)
                         }
                     }
@@ -227,6 +226,55 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                 .padding(end = 14.dp, bottom = 18.dp)
         )
         }
+    }
+
+    // 删库存变动：库存和当天汇总会一起回滚，动手前问一句
+    val da = delAdj
+    if (da != null) {
+        AlertDialog(
+            onDismissRequest = { delAdj = null },
+            title = { Text("删掉这条库存变动？", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "${da.typeName}　${da.kind}　" + buildString {
+                            if (da.fullDelta != 0) append("满 ${if (da.fullDelta > 0) "+" else "−"}${kotlin.math.abs(da.fullDelta)}")
+                            if (da.emptyDelta != 0) {
+                                if (isNotEmpty()) append("　")
+                                append("空 ${if (da.emptyDelta > 0) "+" else "−"}${kotlin.math.abs(da.emptyDelta)}")
+                            }
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = InkDark
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        buildString {
+                            append(dateTime(da.ts))
+                            if (da.amount > 0.001) append("　¥${money2(da.amount)}")
+                            if (da.note.isNotBlank()) append("　${da.note}")
+                        },
+                        fontSize = 11.5.sp,
+                        color = Sub,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Hint("删了库存会按这条反着算回去，当天汇总也一起重算，不能撤销。", Danger, DangerSoft)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = da.id
+                    delAdj = null
+                    Repo.deleteStockAdj(id)
+                    rev++
+                }) { Text("确认删除", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { delAdj = null }) { Text("不删") }
+            }
+        )
     }
 
     val adj = adjFor

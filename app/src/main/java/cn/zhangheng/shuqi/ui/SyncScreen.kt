@@ -591,7 +591,8 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (types.isNotEmpty() && replaceTypes.size == types.size) {
+                    // 只要有一类选了覆盖，就会先清空那几类，动手前都问一句
+                    if (replaceTypes.isNotEmpty()) {
                         confirmOver = true
                     } else {
                         doImport(replaceTypes.toSet())
@@ -611,21 +612,26 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             }
         )
 
-        // 全部覆盖会先清空这台手机上的数据，动手前再问一次
+        // 覆盖会先清空这台手机上的数据，动手前再问一次
         if (confirmOver) {
             AlertDialog(
                 onDismissRequest = { confirmOver = false },
-                title = { Text("确定全部覆盖？", fontSize = 16.sp) },
+                title = {
+                    Text(
+                        if (replaceTypes.size == types.size) "确定全部覆盖？" else "确定覆盖这几类？",
+                        fontSize = 16.sp
+                    )
+                },
                 text = {
                     Column {
                         Text(
                             "这台手机现有的这几类数据会先清空，再用对面这份整份写进去：" +
-                                types.joinToString("、") { Backup.label(it) } + "。",
+                                replaceTypes.joinToString("、") { Backup.label(it) } + "。",
                             fontSize = 12.5.sp,
                             lineHeight = 19.sp
                         )
                         Spacer(Modifier.height(8.dp))
-                        Hint("清空前会自动存一份快照，备份页能找回。只想补缺的那几类，用「全部合并」更稳。", Danger, DangerSoft)
+                        Hint("清空前会自动存一份快照，备份页能找回。只想补缺的那几类，用「合并」更稳。", Danger, DangerSoft)
                     }
                 },
                 confirmButton = {

@@ -271,6 +271,9 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
     val taskBridge = remember { progressBridge { taskProg = it } }
     // 要删哪一条导出记录（弹一次确认，删的是磁盘上的备份文件）
     var askDelete by remember { mutableStateOf<ExportRec?>(null) }
+    // 「清空」导出记录、选「覆盖」导入，都是把现有东西抹掉，各再问一句
+    var askClearRecs by remember { mutableStateOf(false) }
+    var askReplace by remember { mutableStateOf(false) }
 
     // 进页面先把超过 7 天的旧备份清掉：导出的是整套客户名单，不该在手机里长期躺着
     LaunchedEffect(Unit) {
@@ -571,11 +574,7 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
 
             if (recs.isNotEmpty()) {
                 CardBox {
-                    SectionTitle("导出记录", "清空", onRight = {
-                        recs.clear()
-                        saveRecs(prefs, recs)
-                        msg = "导出记录已清空（文件还在下载目录里）"
-                    })
+                    SectionTitle("导出记录", "清空", onRight = { askClearRecs = true })
                     Text(
                         "只留最近一次导出；文件 $EXPORT_KEEP_DAYS 天后自动删除（应用内和下载目录里的都算）。",
                         fontSize = 10.5.sp,
@@ -742,9 +741,66 @@ fun BackupScreen(onChanged: () -> Unit, onSync: () -> Unit, onBack: () -> Unit) 
                 TextButton(onClick = { doImport(replace = false) }) { Text("合并") }
             },
             dismissButton = {
-                TextButton(onClick = { doImport(replace = true) }) {
+                TextButton(onClick = { askReplace = true }) {
                     Text("覆盖", color = Danger)
                 }
+            }
+        )
+    }
+
+    // 覆盖导入 = 先清空再写，点完再问一句
+    if (askReplace) {
+        AlertDialog(
+            onDismissRequest = { askReplace = false },
+            title = { Text("确定覆盖导入？", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "这台手机现在勾上的 ${picked.size} 种数据会先被清空，再用这份备份整份写进去：" +
+                            picked.joinToString("、") { Backup.label(it) } + "。",
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Hint("导入前会自动留一份快照，备份页能找回。只想补缺的，用「合并」更稳。", Danger, DangerSoft)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askReplace = false
+                    doImport(replace = true)
+                }) { Text("确认覆盖", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askReplace = false }) { Text("再想想") }
+            }
+        )
+    }
+
+    // 清空导出记录：只清记录不删文件，但也是删，问一句
+    if (askClearRecs) {
+        AlertDialog(
+            onDismissRequest = { askClearRecs = false },
+            title = { Text("清空导出记录？", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "列表里的 ${recs.size} 条记录会清掉；手机上已经导出的备份文件还在下载目录里，不会被删。",
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askClearRecs = false
+                    recs.clear()
+                    saveRecs(prefs, recs)
+                    msg = "导出记录已清空（文件还在下载目录里）"
+                }) { Text("清空", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askClearRecs = false }) { Text("不清") }
             }
         )
     }

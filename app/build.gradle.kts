@@ -26,8 +26,8 @@ android {
         applicationId = "cn.zhangheng.shuqi"
         minSdk = 29
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.1.7"
+        versionCode = 19
+        versionName = "1.1.8"
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
         // 只打 64 位：现在在用的手机都是 arm64，光这一条就能把高德那几份 so 砍掉 3 份
