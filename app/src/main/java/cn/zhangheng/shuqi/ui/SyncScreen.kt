@@ -23,6 +23,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,6 +90,9 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
     var hostCode by remember { mutableStateOf("") }
     // 客机：拉下来的这份数据是不是加密的、用的哪个 key
     var pendingKey by remember { mutableStateOf("") }
+    // 扫码扫不出来时的兜底：手动把主机上那串地址贴进来
+    var manualOpen by remember { mutableStateOf(false) }
+    var manualText by remember { mutableStateOf("") }
 
     // 进度条：主机打包/发送、客机接收/导入，各一条
     var hostProg by remember { mutableStateOf<TaskProgress?>(null) }
@@ -475,6 +479,14 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (loading) "正在拉数据…" else "扫主机二维码") }
+                Spacer(Modifier.height(8.dp))
+                // 相机对不上焦、没给权限、老机器扫不动时的兜底：主机二维码下面那串地址可以手输
+                OutlinedButton(
+                    onClick = { manualOpen = true; manualText = "" },
+                    enabled = !loading,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("扫不出来？手动输地址") }
                 if (loading) {
                     Spacer(Modifier.height(8.dp))
                     val p = importProg ?: recvProg
@@ -500,6 +512,52 @@ fun SyncScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             if (m != null) Hint(m, Ok, OkSoft)
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    // 手动输地址：主机页上二维码下面那串 http://192.168.x.x:port/b?t=… 整段贴进来
+    if (manualOpen) {
+        AlertDialog(
+            onDismissRequest = { manualOpen = false },
+            title = { Text("手动输入同步地址", fontSize = 16.sp) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = manualText,
+                        onValueChange = { manualText = it.trim() },
+                        label = { Text("主机上显示的地址", fontSize = 11.sp) },
+                        placeholder = {
+                            Text("http://192.168.1.14:8080/b?t=…", fontSize = 11.5.sp)
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "主机点「开启局域网同步」后，二维码下面会有一行地址，整段贴进来。" +
+                            "一行只能用一次，取完就失效。",
+                        fontSize = 11.sp,
+                        color = Sub,
+                        lineHeight = 16.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val u = manualText.trim()
+                    if (!(u.startsWith("http://") && u.contains("/b?t="))) {
+                        msg = "这不是同步地址：要 http:// 开头、带 /b?t= 的那一整串"
+                    } else {
+                        manualOpen = false
+                        fetch(u)
+                    }
+                }) { Text("取数据") }
+            },
+            dismissButton = {
+                TextButton(onClick = { manualOpen = false }) { Text("取消") }
+            }
+        )
     }
 
     val json = pendingJson
@@ -746,6 +804,8 @@ private fun countsIn(json: String): Map<String, Int> {
         Backup.BILLS to n("bills"),
         Backup.REPAYS to n("repays"),
         Backup.FILLS to n("fills"),
-        Backup.STOCK to n("openings")
+        Backup.STOCK to n("openings"),
+        // 记账单是「日结 + 开销」两张表拼的一类，漏了这两项预览里就会写 0 条
+        Backup.CASH to (n("cashDays") + n("cashOuts"))
     )
 }

@@ -593,7 +593,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
         // 所以把它们并进 bill_item.qty，bill_bottle 改为「这一单里不算欠瓶的只数」。
         // 老库里那几只单独记的，这里补进明细，库存、欠瓶、卖气只数才对得上。
         if (oldVersion < 12) {
-            db.execSQL("ALTER TABLE daily_stat ADD COLUMN loose_qty INTEGER NOT NULL DEFAULT 0")
+            // 老库（<8）上一步是拿当前建表语句建的，已经带 loose_qty，直接 ALTER 会报重名列
+            addColumnIfMissing(db, "daily_stat", "loose_qty", "INTEGER NOT NULL DEFAULT 0")
             db.execSQL(BILL_BOTTLE_SQL)
             db.rawQuery(
                 """SELECT bill_id,type_id,SUM(qty) FROM bill_bottle GROUP BY bill_id,type_id""",
@@ -625,6 +626,26 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
             }
             Repo.rebuildStatsOn(db)
         }
+    }
+
+    /** 加列前先看一眼，已经有了就跳过：老库从上上个版本一路升上来时不会撞重名列 */
+    private fun addColumnIfMissing(
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        def: String
+    ) {
+        val has = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) {
+                if (column.equals(c.getString(1), ignoreCase = true)) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+        if (!has) db.execSQL("ALTER TABLE $table ADD COLUMN $column $def")
     }
 
     /** 常用查询路径上的索引；都是 IF NOT EXISTS，重复执行无害 */

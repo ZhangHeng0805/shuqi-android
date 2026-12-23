@@ -124,7 +124,7 @@ class LanServer(
         write(client, 200, body, onProgress)
         // 到这儿数据已经整份写进 socket 了：这张码从此刻起作废
         served = true
-        onEvent("已经把备份发给 $remote，客机那边点「合并导入」就行")
+        onEvent("已经把备份发给 $remote，客机那边选完合并或覆盖就会自己导进去")
         onServed(remote)
         // 只发一次：发完就关，别让服务一直开着等人来取
         running = false
