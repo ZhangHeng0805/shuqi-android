@@ -48,6 +48,8 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
     var moveKind by remember { mutableStateOf<String?>(null) }
     // 左滑删掉的候选，点了「删除」先问一句再真删
     var delAdj by remember { mutableStateOf<StockAdj?>(null) }
+    // 点卡片进去改金额 / 数量 / 备注
+    var editAdj by remember { mutableStateOf<StockAdj?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -208,7 +210,7 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
                     } else {
                         SwipeDelete(
                             onDelete = { delAdj = a }) {
-                            AdjCard(a)
+                            AdjCard(a, onEdit = { editAdj = a })
                         }
                     }
                 }
@@ -274,6 +276,195 @@ fun StockScreen(onNav: (Route) -> Unit, onBack: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = { delAdj = null }) { Text("不删") }
             }
+        )
+    }
+
+    // 改一条手记的库存变动：金额当时忘填、数量记错，都从这里补/改
+    val ea = editAdj
+    if (ea != null) {
+        val kinds = listOf("买瓶", "退瓶", "押瓶", "卖瓶", "报废")
+        var kind by remember(ea) { mutableStateOf(ea.kind.ifBlank { "买瓶" }) }
+        var typeId by remember(ea) {
+            mutableStateOf(
+                stock.firstOrNull { it.type.name == ea.typeName }?.type?.id
+                    ?: stock.firstOrNull()?.type?.id ?: 0L
+            )
+        }
+        var onFull by remember(ea) { mutableStateOf(ea.fullDelta != 0 || ea.emptyDelta == 0) }
+        var qty by remember(ea) {
+            mutableStateOf(
+                kotlin.math.abs(if (ea.fullDelta != 0) ea.fullDelta else ea.emptyDelta).toString()
+            )
+        }
+        var amt by remember(ea) {
+            mutableStateOf(
+                when {
+                    ea.amount <= 0.0 -> ""
+                    ea.amount % 1.0 == 0.0 -> ea.amount.toInt().toString()
+                    else -> ea.amount.toString()
+                }
+            )
+        }
+        var note by remember(ea) { mutableStateOf(ea.note) }
+        val q = qty.toIntOrNull() ?: 0
+        val amtVal = amt.toDoubleOrNull() ?: 0.0
+        val inStock = kind == "买瓶" || kind == "退瓶"
+        val noMoney = kind == "报废"
+        val sign = if (inStock) 1 else -1
+        val fullD = if (q <= 0 || !onFull) 0 else sign * q
+        val emptyD = if (q <= 0 || onFull) 0 else sign * q
+        val cur = stock.firstOrNull { it.type.id == typeId }
+        val afterFull = (cur?.full ?: 0) + fullD
+        val afterEmpty = (cur?.empty ?: 0) + emptyD
+        val bad = q <= 0 || afterFull < 0 || afterEmpty < 0
+        AlertDialog(
+            onDismissRequest = { editAdj = null },
+            title = { Text("改这条库存变动", fontSize = 16.sp) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "${dateTime(ea.ts)} 记的，改完库存和当天汇总会一起重算。",
+                        fontSize = 11.5.sp,
+                        color = Sub
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // 瓶种
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        stock.forEach { s ->
+                            val on = typeId == s.type.id
+                            Text(
+                                s.type.name,
+                                fontSize = 12.sp,
+                                color = if (on) Color.White else Ink2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (on) Blue else Color(0xFFF4F6FA))
+                                    .clickable { typeId = s.type.id }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // 动作：决定库存是加还是减、钱是收还是付
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        kinds.forEach { k ->
+                            val on = k == kind
+                            Text(
+                                k,
+                                fontSize = 11.5.sp,
+                                color = if (on) Color.White else Ink2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (on) Blue else Color(0xFFF4F6FA))
+                                    .clickable { kind = k }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("动的是", fontSize = 11.sp, color = Sub)
+                        Spacer(Modifier.width(8.dp))
+                        listOf(true, false).forEach { f ->
+                            val on = f == onFull
+                            Text(
+                                if (f) "满瓶" else "空瓶",
+                                fontSize = 12.sp,
+                                color = if (on) Color.White else Ink2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (on) Blue else Color(0xFFF4F6FA))
+                                    .clickable { onFull = f }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = qty,
+                            onValueChange = { s -> qty = s.filter { it.isDigit() }.take(4) },
+                            keyboardOptions = kInt,
+                            label = { Text("数量（只）", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                        OutlinedTextField(
+                            value = amt,
+                            onValueChange = { s -> amt = s.filter { ch -> ch.isDigit() || ch == '.' } },
+                            keyboardOptions = kMoney,
+                            enabled = !noMoney,
+                            label = {
+                                Text(
+                                    when {
+                                        noMoney -> "报废不记钱"
+                                        inStock -> "花了多少"
+                                        else -> "收了多少"
+                                    },
+                                    fontSize = 11.sp
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("备注（可不填）", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors()
+                    )
+                    if (cur != null && q > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            buildString {
+                                if (onFull) append("满瓶 ${cur.full} → $afterFull")
+                                else append("空瓶 ${cur.empty} → $afterEmpty")
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (bad) Danger else Ink2
+                        )
+                    }
+                    if (bad) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (q <= 0) "数量要大于 0。" else "这么改库存会变成负数，先核对一下数量。",
+                            fontSize = 11.5.sp,
+                            color = Danger
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (!bad) {
+                        Repo.updateStockAdj(
+                            id = ea.id,
+                            typeId = typeId,
+                            fullDelta = fullD,
+                            emptyDelta = emptyD,
+                            kind = kind,
+                            note = note.trim(),
+                            amount = if (noMoney) 0.0 else amtVal
+                        )
+                        editAdj = null
+                        rev++
+                    }
+                }) { Text("保存", color = if (bad) Sub else Blue) }
+            },
+            dismissButton = { TextButton(onClick = { editAdj = null }) { Text("取消") } }
         )
     }
 
@@ -564,8 +755,8 @@ private fun MoveButton(
 
 /** 「库存变动」里的一行：手记的调整和开单押/卖瓶共用这一张卡片 */
 @Composable
-private fun AdjCard(a: StockAdj) {
-    CardBox {
+private fun AdjCard(a: StockAdj, onEdit: (() -> Unit)? = null) {
+    CardBox(onClick = onEdit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 val down = a.kind == "报废" || a.kind == "押瓶" || a.kind == "卖瓶"
@@ -602,6 +793,10 @@ private fun AdjCard(a: StockAdj) {
                     fontSize = 10.5.sp,
                     color = Sub
                 )
+            }
+            // 手记的那几条点开能改金额 / 数量 / 备注；账单上来的要回原单改
+            if (onEdit != null) {
+                Text("改 ›", fontSize = 11.sp, color = Blue)
             }
         }
     }

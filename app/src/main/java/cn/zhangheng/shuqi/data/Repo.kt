@@ -489,6 +489,47 @@ object Repo {
         )
     }
 
+    /**
+     * 改一条手记的库存变动（金额填错了、数量记错了都走这儿）。
+     * 只改 stock_adj 里实打实的那条；开单押瓶 / 卖瓶拼出来的负 id 行不在表里，改不了。
+     */
+    fun updateStockAdj(
+        id: Long,
+        typeId: Long,
+        fullDelta: Int,
+        emptyDelta: Int,
+        kind: String,
+        note: String = "",
+        amount: Double = 0.0
+    ) {
+        if (id <= 0L) return
+        val db = w()
+        db.beginTransaction()
+        try {
+            var ts = 0L
+            db.rawQuery("SELECT ts FROM stock_adj WHERE id=?", arrayOf(id.toString())).use { c ->
+                if (c.moveToFirst()) ts = c.getLong(0)
+            }
+            db.update(
+                "stock_adj",
+                ContentValues().apply {
+                    put("type_id", typeId)
+                    put("full_delta", fullDelta)
+                    put("empty_delta", emptyDelta)
+                    put("kind", kind)
+                    put("note", note)
+                    put("amount", amount)
+                },
+                "id=?", arrayOf(id.toString())
+            )
+            if (ts > 0L) rebuildDay(db, ts)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
+    }
+
     fun deleteStockAdj(id: Long) {
         // 负 id 是开单押瓶 / 卖瓶拼出来的展示行，本身不在 stock_adj 里；
         // 要撤得回那张单上改，不能从这儿删。
