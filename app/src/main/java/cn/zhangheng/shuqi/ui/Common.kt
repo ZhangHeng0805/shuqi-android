@@ -210,7 +210,11 @@ fun AppBar(
     onBack: (() -> Unit)? = null,
     color: Color = Blue,
     action: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    /** 右侧第二个小胶囊，排在 action 左边（首页用来放「来电识别」开关） */
+    action2: String? = null,
+    onAction2: (() -> Unit)? = null,
+    action2On: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -244,6 +248,31 @@ fun AppBar(
                 Spacer(Modifier.height(2.dp))
                 Text(subtitle, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp)
             }
+        }
+        if (action2 != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = if (action2On) 0.34f else 0.14f))
+                    .clickable { onAction2?.invoke() }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "☎",
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    action2,
+                    color = Color.White.copy(alpha = if (action2On) 1f else 0.7f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(Modifier.width(6.dp))
         }
         if (action != null) {
             Text(

@@ -119,11 +119,33 @@ fun HomeScreen(
             .fillMaxSize()
             .verticalScroll(homeScroll)
     ) {
+        // 来电识别：不再单独占一行，收进顶栏右侧那个「☎ 已开 / 未开」小胶囊
+        val toggleCall: () -> Unit = {
+            if (callOn) {
+                CallWatch.stop(ctx)
+                callOn = false
+                android.widget.Toast.makeText(
+                    ctx, "来电识别已关闭", android.widget.Toast.LENGTH_SHORT
+                ).show()
+            } else if (hasCallPerms()) {
+                if (CallWatch.start(ctx)) {
+                    callOn = true
+                    android.widget.Toast.makeText(
+                        ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                callPerm.launch(callPerms())
+            }
+        }
         AppBar(
             title = "送气助手",
             subtitle = todayLabel(),
             action = "瓶种",
-            onAction = { onNav(Route.Types) }
+            onAction = { onNav(Route.Types) },
+            action2 = if (callOn) "已开" else "未开",
+            action2On = callOn,
+            onAction2 = toggleCall
         )
 
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,65 +159,6 @@ fun HomeScreen(
                 QuickBtn("账", "记账单", Ok, OkSoft, Modifier.weight(1f)) { onNav(Route.Cash) }
                 QuickBtn("备", "备份", Ink2, Color(0xFFF1F3F7), Modifier.weight(1f)) { onNav(Route.Backup) }
             }
-            // 来电识别：原来独占一整行大卡，就一句话的事，改成一指高的状态条
-            CardBox(
-                onClick = {
-                    if (callOn) {
-                        CallWatch.stop(ctx)
-                        callOn = false
-                        android.widget.Toast.makeText(
-                            ctx, "来电识别已关闭", android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    } else if (hasCallPerms()) {
-                        if (CallWatch.start(ctx)) {
-                            callOn = true
-                            android.widget.Toast.makeText(
-                                ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    } else {
-                        callPerm.launch(callPerms())
-                    }
-                }
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (callOn) OkSoft else Color(0xFFF1F3F7)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            if (callOn) "✓" else "☎",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (callOn) Ok else Ink2
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "来电识别",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = InkDark
-                        )
-                        Text(
-                            if (callOn) "来电时弹窗显示客户名和欠款" else "没开，来电时看不出是谁",
-                            fontSize = 11.sp,
-                            color = if (callOn) Ok else Sub
-                        )
-                    }
-                    Text(
-                        if (callOn) "关闭" else "开启",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (callOn) Sub else Blue
-                    )
-                }
-            }
-
             // 欠款 / 欠瓶 提醒：放最上面，开门先看见
             if (rep.debtTotal > 0 || rep.atCustomer > 0) {
                 CardBox(onClick = onUnsettled) {
