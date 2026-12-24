@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.zhangheng.shuqi.BuildConfig
 import cn.zhangheng.shuqi.data.BillRow
+import cn.zhangheng.shuqi.data.CashOut
 import cn.zhangheng.shuqi.data.CustomerBrief
 import cn.zhangheng.shuqi.data.DayReport
 import cn.zhangheng.shuqi.data.FillRow
@@ -113,11 +114,12 @@ fun HomeScreen(
     }
 
     val homeScroll = ui.scroll
-    // 实收 = 收进来的钱 − 这天记的开销 − 付给气站的钱：
-    // 只算收的，气站和开销一付就看不见了，手上到底剩多少没个数
+    // 实收 = 收进来的钱 + 瓶进出（押瓶卖瓶收钱、买瓶退瓶花钱）− 这天记的开销 − 付给气站的钱：
+    // 只算卖气收的，气站、开销、买瓶一付就看不见了，手上到底剩多少没个数
     val cashIn = rep.cash + rep.wechat + rep.alipay + rep.repayTotal
+    val bottleNet = rep.bottleFlow.net
     val cashSpent = rep.cashOut + rep.fillPaid
-    val cashNet = cashIn - cashSpent
+    val cashNet = cashIn + bottleNet - cashSpent
     Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
@@ -248,18 +250,20 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth()) {
                     BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark, Modifier.weight(1f),
                         onClick = { moneyKind = 1 })
-                    BigKV("实收", "¥${money2(cashNet)}",
+                    BigKV("实收", moneyNeg(cashNet),
                         if (cashNet < -0.001) Warn else Ok, Modifier.weight(1f), TextAlign.Center,
                         onClick = { moneyKind = 2 })
                     BigKV("挂账未结", "¥${money2(rep.debtTotal)}",
                         if (rep.debtTotal > 0.001) Warn else InkDark, Modifier.weight(1f),
                         TextAlign.End, onClick = { moneyKind = 3 })
                 }
-                if (cashSpent > 0.001) {
+                if (cashSpent > 0.001 || bottleNet > 0.001 || bottleNet < -0.001) {
                     Spacer(Modifier.height(5.dp))
-                    // 把减法写出来，不然「实收」比卖气少一截，看着像算错了
+                    // 把加减写出来，不然「实收」跟卖气差一截，看着像算错了
                     Text(
                         "收进 ¥${money2(cashIn)}" +
+                            (if (bottleNet > 0.001) " + 瓶进出 ¥${money2(bottleNet)}"
+                            else if (bottleNet < -0.001) " − 瓶进出 ¥${money2(-bottleNet)}" else "") +
                             (if (rep.cashOut > 0.001) " − 开销 ¥${money2(rep.cashOut)}" else "") +
                             (if (rep.fillPaid > 0.001) " − 已付气站 ¥${money2(rep.fillPaid)}" else ""),
                         fontSize = 10.sp,
@@ -406,7 +410,7 @@ fun HomeScreen(
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text("瓶的钱不算在实收里，单独记这一行", fontSize = 10.sp, color = Sub)
+                    Text("瓶的钱也进实收：买瓶退瓶是花出去，押瓶卖断是收进来", fontSize = 10.sp, color = Sub)
                 }
             }
 
@@ -660,7 +664,9 @@ private data class MoneySource(
     val bills: List<BillRow> = emptyList(),
     val repays: List<RepayFlow> = emptyList(),
     val debtors: List<CustomerBrief> = emptyList(),
-    val fills: List<FillRow> = emptyList()
+    val fills: List<FillRow> = emptyList(),
+    /** 记账单里这天记的开销，实收明细里逐笔列出来 */
+    val cashOuts: List<CashOut> = emptyList()
 )
 
 /** kind：1 卖气、2 实收、3 挂账未结；day 是统计的那天 0 点，isToday 只影响几句措辞 */
@@ -681,7 +687,10 @@ private fun MoneySourceDialog(
             4, 5, 6 -> MoneySource(fills = Repo.fills(200, start, dayEnd))
             else -> MoneySource(
                 bills = Repo.bills(null, 300, start, dayEnd),
-                repays = Repo.repaysBetween(start, dayEnd)
+                repays = Repo.repaysBetween(start, dayEnd),
+                // 实收要扣开销和付气站的钱，明细一起带出来，省得点开再等一次
+                fills = Repo.fills(200, start, dayEnd),
+                cashOuts = Repo.cashOutsBetween(start, dayEnd)
             )
         }
     }
@@ -696,7 +705,8 @@ private fun MoneySourceDialog(
     val total = when (kind) {
         1 -> rep.saleTotal
         // 实收是净额：收进来的减掉开销和付给气站的，标题跟首页那个数保持一致
-        2 -> rep.cash + rep.wechat + rep.alipay + rep.repayTotal - rep.cashOut - rep.fillPaid
+        2 -> rep.cash + rep.wechat + rep.alipay + rep.repayTotal + rep.bottleFlow.net -
+            rep.cashOut - rep.fillPaid
         3 -> rep.debtTotal
         4 -> rep.fillAmount
         5 -> rep.fillPaid
@@ -705,7 +715,12 @@ private fun MoneySourceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("$title ¥${money2(total)}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            // 实收可能是负数（这天付气站多、卖得少），写成 −¥500.00 更顺眼
+            Text(
+                if (kind == 2) "$title ${moneyNeg(total)}" else "$title ¥${money2(total)}",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
         },
         text = {
             val data = d
@@ -792,12 +807,15 @@ private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
 @Composable
 private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     val saleIn = rep.cash + rep.wechat + rep.alipay
-    val gross = saleIn + rep.repayTotal
-    val spent = rep.cashOut + rep.fillPaid
+    val fl = rep.bottleFlow
+    val gross = saleIn + rep.repayTotal + fl.takeIn
+    val spent = rep.cashOut + rep.fillPaid + fl.payOut
+    val net = gross - spent
     Text(
         (if (isToday) "实收 = 今天收进来的钱 − 今天花出去的。"
         else "实收 = 这天收进来的钱 − 这天花出去的。") +
-            "收进来的是开单当场收的 + 收回的旧账（挂账的那部分不在这里）；花出去的是记账单里记的开销和付给气站的钱。",
+            "收进来的是开单当场收的 + 收回的旧账 + 押瓶卖瓶收的（挂账的不在这里）；" +
+            "花出去的是记账单里的开销、付给气站的钱、买瓶退瓶的钱。",
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
@@ -867,6 +885,46 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
             }
         }
     }
+
+    // 押瓶、卖断：钱是这天进来的，按瓶种写清押了几只、卖了几只
+    if (fl.takeIn > 0.001) {
+        Spacer(Modifier.height(10.dp))
+        Divider()
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                "押瓶 / 卖瓶收回",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = InkDark,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "¥${money2(fl.takeIn)}",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ok,
+                style = TNUM
+            )
+        }
+        fl.types.filter { it.takeIn > 0.001 }.forEach { ft ->
+            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.Top) {
+                Text(ft.typeName, fontSize = 11.5.sp, color = Ink2, modifier = Modifier.width(40.dp))
+                Text(
+                    buildList {
+                        if (ft.depositQty > 0) add("押 ${ft.depositQty} 只 ¥${money2(ft.depositAmount)}")
+                        if (ft.sellQty > 0) add("卖 ${ft.sellQty} 只 ¥${money2(ft.sellAmount)}")
+                    }.joinToString("　"),
+                    fontSize = 11.sp,
+                    color = Sub,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.weight(1f),
+                    style = TNUM
+                )
+            }
+        }
+    }
+
     Spacer(Modifier.height(10.dp))
     Text(
         "按单看每单当场收了多少：点「卖气」；要按天、按月看：报表 › 概览。",
@@ -874,49 +932,105 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
         color = Sub,
         lineHeight = 15.sp
     )
-    if (spent > 0.001) {
+
+    if (spent > 0.001 || fl.takeIn > 0.001) {
         Spacer(Modifier.height(10.dp))
         Divider()
         Spacer(Modifier.height(8.dp))
-        Text("花出去的", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+        if (spent > 0.001) {
+            Text("花出去的", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+        }
+
         if (rep.cashOut > 0.001) {
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text("记账单里的开销", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "买烟、加油、修车这类，记账单里记的",
-                        fontSize = 10.sp,
-                        color = Sub
-                    )
+            CashSpendHead("记账单里的开销", "买烟、加油、修车这类", rep.cashOut)
+            if (d.cashOuts.isEmpty()) {
+                Text("明细没带出来，去「记账单」里看。", fontSize = 10.sp, color = Sub)
+            } else {
+                d.cashOuts.take(60).forEach { o ->
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
+                        Text(
+                            timeOnly(o.ts),
+                            fontSize = 10.5.sp,
+                            color = Sub,
+                            modifier = Modifier.width(40.dp),
+                            style = TNUM
+                        )
+                        Text(
+                            o.note.ifBlank { "没写用途" },
+                            fontSize = 11.sp,
+                            color = Ink2,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "¥${money2(o.amount)}",
+                            fontSize = 11.sp,
+                            color = Warn,
+                            style = TNUM
+                        )
+                    }
                 }
-                Text(
-                    "−¥${money2(rep.cashOut)}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Warn,
-                    style = TNUM
-                )
             }
         }
+
         if (rep.fillPaid > 0.001) {
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text("当场付给气站", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "充气时已经结掉的那部分，欠气站的不算",
-                        fontSize = 10.sp,
-                        color = Sub
-                    )
+            CashSpendHead("当场付给气站", "充气时已经结掉的，欠气站的不算", rep.fillPaid)
+            val paidFills = d.fills.filter { it.paid > 0.001 }
+            if (paidFills.isEmpty()) {
+                Text("明细没带出来，去「报表 › 充气」里看。", fontSize = 10.sp, color = Sub)
+            } else {
+                paidFills.take(60).forEach { f ->
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
+                        Text(
+                            timeOnly(f.ts),
+                            fontSize = 10.5.sp,
+                            color = Sub,
+                            modifier = Modifier.width(40.dp),
+                            style = TNUM
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                buildString {
+                                    append(f.station.ifBlank { "没记气站" })
+                                    if (f.paid < f.amount - 0.001) {
+                                        append("　付 ${money2(f.paid)} / 共 ${money2(f.amount)}")
+                                    }
+                                },
+                                fontSize = 11.sp,
+                                color = Ink2,
+                                lineHeight = 15.sp
+                            )
+                            if (f.items.isNotBlank()) {
+                                Text(f.items, fontSize = 10.sp, color = Sub, lineHeight = 14.sp)
+                            }
+                        }
+                        Text("¥${money2(f.paid)}", fontSize = 11.sp, color = Warn, style = TNUM)
+                    }
                 }
-                Text(
-                    "−¥${money2(rep.fillPaid)}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Warn,
-                    style = TNUM
-                )
             }
         }
+
+        if (fl.payOut > 0.001) {
+            CashSpendHead("买瓶 / 退瓶付出", "库存页记的买卖，钱花在瓶子上", fl.payOut)
+            fl.types.filter { it.payOut > 0.001 }.forEach { ft ->
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
+                    Text(ft.typeName, fontSize = 11.sp, color = Ink2, modifier = Modifier.width(40.dp))
+                    Text(
+                        buildList {
+                            if (ft.buyQty > 0) add("买 ${ft.buyQty} 只 ¥${money2(ft.buyAmount)}")
+                            if (ft.backQty > 0) add("退 ${ft.backQty} 只 ¥${money2(ft.backAmount)}")
+                        }.joinToString("　"),
+                        fontSize = 11.sp,
+                        color = Sub,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f),
+                        style = TNUM
+                    )
+                    Text("¥${money2(ft.payOut)}", fontSize = 11.sp, color = Warn, style = TNUM)
+                }
+            }
+        }
+
         Spacer(Modifier.height(9.dp))
         Divider()
         Spacer(Modifier.height(8.dp))
@@ -929,13 +1043,34 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
                 style = TNUM
             )
             Text(
-                "实收 ¥${money2(gross - spent)}",
+                "实收 ${moneyNeg(net)}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (gross - spent < -0.001) Warn else Ok,
+                color = if (net < -0.001) Warn else Ok,
                 style = TNUM
             )
         }
+    }
+}
+
+/** 花出去的那一类：标题 + 一句说明 + 合计，下面接明细 */
+@Composable
+private fun CashSpendHead(title: String, hint: String, amount: Double) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(hint, fontSize = 10.sp, color = Sub)
+        }
+        Text(
+            "−¥${money2(amount)}",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = Warn,
+            style = TNUM
+        )
     }
 }
 

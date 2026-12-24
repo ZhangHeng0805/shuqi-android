@@ -127,6 +127,10 @@ fun money(v: Double): String =
 
 fun money2(v: Double): String = String.format(Locale.CHINA, "%,.2f", v)
 
+/** 带符号的金额：负数写成 −¥500.00，别写成 ¥-500.00 那种别扭样子 */
+fun moneyNeg(v: Double): String =
+    if (v < -0.0005) "−¥${money2(-v)}" else "¥${money2(v)}"
+
 fun moneyPlain(v: Double): String = String.format(Locale.CHINA, "%,.0f", v)
 
 /**

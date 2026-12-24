@@ -1580,6 +1580,20 @@ object Repo {
         return out
     }
 
+    /** 某段时间里记的开销明细，首页「实收」点开要看是哪几笔 */
+    fun cashOutsBetween(from: Long, to: Long = Long.MAX_VALUE): List<CashOut> {
+        val out = mutableListOf<CashOut>()
+        r().rawQuery(
+            "SELECT id,ts,day,amount,note FROM cash_out WHERE ts>=? AND ts<? ORDER BY ts DESC, id DESC",
+            arrayOf(from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += CashOut(c.getLong(0), c.getLong(1), c.getLong(2), c.getDouble(3), c.getString(4))
+            }
+        }
+        return out
+    }
+
     fun deleteCashOut(id: Long) {
         w().delete("cash_out", "id=?", arrayOf(id.toString()))
         invalidate()
