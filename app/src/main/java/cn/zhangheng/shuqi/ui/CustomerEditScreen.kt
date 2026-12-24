@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -52,10 +55,16 @@ import kotlinx.coroutines.launch
 // ---------------- 客户新增 / 编辑 ----------------
 
 @Composable
-fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () -> Unit) {
+fun CustomerEditScreen(
+    customerId: Long?,
+    onSaved: (Long) -> Unit,
+    onBack: () -> Unit,
+    // 从「选客户开单」的搜索框过来时，把刚搜的名字带进来，不用再打一遍
+    prefillName: String = ""
+) {
     val ctx = LocalContext.current
     val existing = remember { customerId?.let { Repo.customer(it) } }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var name by remember { mutableStateOf(existing?.name ?: prefillName) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     val phones = remember {
         mutableStateListOf<Pair<String, String>>().apply {
@@ -71,9 +80,21 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
     }
     var askExit by remember { mutableStateOf(false) }
 
+    // 从「开单」链路进来新建客户时，光标直接落在姓名栏上，进来就能打字；
+    // 名字已经带过来的就不再抢焦点（那多半是接着补电话）
+    val nameFocus = androidx.compose.ui.focus.FocusRequester()
+    LaunchedEffect(Unit) {
+        if (customerId == null && prefillName.isBlank()) {
+            kotlinx.coroutines.delay(260)
+            runCatching { nameFocus.requestFocus() }
+        }
+    }
+
     val startPhones = existing?.phones?.map { it.phone to it.label } ?: emptyList()
     val startAddrs = existing?.addrs?.map { AddrInput(it.addr, it.label, it.lat, it.lng) } ?: emptyList()
-    val dirty = name != (existing?.name ?: "") ||
+    // 带进来的名字算「原本就有的」，别一进页面就被当成没保存的改动、点取消还弹一次确认
+    val startName = existing?.name ?: prefillName
+    val dirty = name != startName ||
         note != (existing?.note ?: "") ||
         phones.filter { it.first.isNotBlank() } != startPhones ||
         addrs.filter { it.addr.isNotBlank() } != startAddrs
@@ -172,7 +193,9 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                     label = { Text("客户姓名 / 店名", fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(nameFocus),
                     colors = fieldColors()
                 )
                 Spacer(Modifier.height(10.dp))

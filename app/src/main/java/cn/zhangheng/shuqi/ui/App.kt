@@ -54,7 +54,12 @@ sealed interface Route {
     data object Home : Route
     data object Customers : Route
     data object Pick : Route
-    data class Edit(val id: Long?) : Route
+    /**
+     * 新增 / 编辑客户。
+     * prefill：从「选客户开单」的搜索框带过来的名字，省得再打一遍；
+     * thenBill：客户建好直接进开单页，别先丢到客户详情再让用户点一次「开单记账」。
+     */
+    data class Edit(val id: Long?, val prefill: String = "", val thenBill: Boolean = false) : Route
     data class Detail(val id: Long) : Route
     data class Bill(val customerId: Long, val billId: Long? = null) : Route
     data object Fill : Route
@@ -364,7 +369,8 @@ fun App() {
                     is Route.Customers -> CustomersScreen(
                         pickMode = false,
                         onOpen = { go(Route.Detail(it)) },
-                        onNew = { go(Route.Edit(null)) },
+                        // 搜索框里已经打过的名字顺手带到新增页，名字不用输第二遍
+                        onNew = { go(Route.Edit(null, customersUi.q.value.trim())) },
                         onPick = { go(Route.Bill(it)) },
                         onBack = { back() },
                         ui = customersUi
@@ -373,7 +379,7 @@ fun App() {
                     is Route.Pick -> CustomersScreen(
                         pickMode = true,
                         onOpen = { go(Route.Bill(it)) },
-                        onNew = { go(Route.Edit(null)) },
+                        onNew = { go(Route.Edit(null, pickUi.q.value.trim(), thenBill = true)) },
                         onPick = { go(Route.Bill(it)) },
                         onBack = { back() },
                         ui = pickUi
@@ -381,10 +387,16 @@ fun App() {
 
                     is Route.Edit -> CustomerEditScreen(
                         customerId = r.id,
+                        prefillName = r.prefill,
                         onSaved = { id ->
                             refresh()
                             stack.removeLastOrNull()
-                            go(Route.Detail(id))
+                            // 从开单链路进来的，客户建好直接开始开单
+                            if (r.thenBill) {
+                                go(Route.Bill(id))
+                            } else {
+                                go(Route.Detail(id))
+                            }
                         },
                         onBack = { back() }
                     )

@@ -178,7 +178,53 @@ fun CustomersScreen(
                 }
                 if (list.isEmpty()) {
                     item {
-                        Hint("没找到客户，点右上角「＋新增」建一个。", Ink2, Color(0xFFF1F3F7))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Hint(
+                                if (appliedQ.isBlank()) "还没有客户，先建一个。"
+                                else "没找到「$appliedQ」。",
+                                Ink2,
+                                Color(0xFFF1F3F7)
+                            )
+                            // 搜不着就地建：名字跟着走，建完直接开单，
+                            // 不用退回列表再搜一遍、名字也不用再打第二遍
+                            CardBox(onClick = onNew, pad = 12.dp) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(BlueSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "＋",
+                                            color = Blue,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            if (appliedQ.isBlank()) "新建客户"
+                                            else "新建「$appliedQ」",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = InkDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            if (pickMode) "名字直接带过去，建好就开单"
+                                            else "名字直接带过去，记得再补电话和地址",
+                                            fontSize = 11.sp,
+                                            color = Sub
+                                        )
+                                    }
+                                    Text("›", fontSize = 16.sp, color = Sub)
+                                }
+                            }
+                        }
                     }
                 }
             }
