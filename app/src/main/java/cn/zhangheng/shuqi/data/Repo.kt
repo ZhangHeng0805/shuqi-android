@@ -1313,6 +1313,68 @@ object Repo {
         }
     }
 
+    /**
+     * 一次收几张单的钱：把总额按单的时间先后一张张冲（旧账先清），每张单各记一笔收款，
+     * 多出来的部分再记一笔「冲总欠款」。
+     * 客户一趟把几单一起结掉时不用来回点好几次，单据上的「未结」也一起清干净。
+     */
+    fun saveRepayMulti(
+        customerId: Long,
+        total: Double,
+        note: String = "",
+        way: String = "现金",
+        billIds: List<Long>
+    ) {
+        if (billIds.isEmpty()) return saveRepay(customerId, total, note, null, way)
+        val now = System.currentTimeMillis()
+        val db = w()
+        db.beginTransaction()
+        try {
+            // 每张单还欠多少：开单挂了多少，减去已经收在这张单上的
+            val owes = LinkedHashMap<Long, Double>()
+            db.rawQuery(
+                """SELECT b.id,
+                          b.credit - COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0)
+                   FROM bill b WHERE b.id IN (${billIds.joinToString(",")}) ORDER BY b.ts""",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val left = c.getDouble(1)
+                    if (left > 0.001) owes[c.getLong(0)] = left
+                }
+            }
+            var left = total
+            for ((id, owe) in owes) {
+                if (left <= 0.001) break
+                val take = minOf(left, owe)
+                db.insert("repay", null, ContentValues().apply {
+                    put("customer_id", customerId)
+                    put("amount", take)
+                    put("ts", now)
+                    put("note", note)
+                    put("way", way)
+                    put("bill_id", id)
+                })
+                left -= take
+            }
+            if (left > 0.001) {
+                db.insert("repay", null, ContentValues().apply {
+                    put("customer_id", customerId)
+                    put("amount", left)
+                    put("ts", now)
+                    put("note", note)
+                    put("way", way)
+                })
+            }
+            rebuildDay(db, now)
+            rebuildCustomer(db, customerId)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            invalidate()
+        }
+    }
+
     // ---------- 退空瓶 ----------
 
     /** 这个客户退回来的空瓶记录，新的在前；带上是哪一单退的。 */

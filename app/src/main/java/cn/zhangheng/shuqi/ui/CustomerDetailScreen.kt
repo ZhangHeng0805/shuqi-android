@@ -713,13 +713,18 @@ fun CustomerDetailScreen(
 
     if (repay) {
         val open = remember(DataRev.v) { Repo.openBills(customerId) }
-        // 有欠款就默认销最近的一单，金额也带出来：
-        // 以前默认「不指定单」，收完这一单还挂着"未结清"，看着像钱没收到
+        // 有欠款就默认勾上最近的一单，金额也带出来；
+        // 欠好几单时可以直接勾多张，一次收齐（金额跟着勾选的合计走）
         val newest = open.firstOrNull()
-        var pick by remember { mutableStateOf<Long?>(newest?.id) }
+        var picks by remember { mutableStateOf(if (newest != null) setOf(newest.id) else emptySet()) }
         var amount by remember { mutableStateOf(newest?.let { money(it.remain) } ?: "") }
         var note by remember { mutableStateOf("") }
         var way by remember { mutableStateOf("现金") }
+        // 勾选变了就把「这次收了」刷成选中单的欠额合计，最后还能手改
+        val syncAmount: (Set<Long>) -> Unit = { sel ->
+            val sum = open.filter { it.id in sel }.sumOf { it.remain }
+            amount = if (sum > 0.001) money(sum) else ""
+        }
         AlertDialog(
             onDismissRequest = { repay = false },
             title = { Text("收款 / 还款", fontSize = 16.sp) },
@@ -732,22 +737,25 @@ fun CustomerDetailScreen(
                     } else {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "默认销最近的一单，可以换成别的；只想先还总欠款就选最后那条",
+                            if (open.size > 1) "可以勾好几张一起收；只想先还总欠款就选最后那条"
+                            else "默认销最近的一单，可以换成别的；只想先还总欠款就选最后那条",
                             fontSize = 11.5.sp,
                             color = Ink2
                         )
                         Spacer(Modifier.height(4.dp))
                         open.take(8).forEach { b ->
+                            val on = b.id in picks
                             PayPick(
                                 "${dateTime(b.ts)}　共 ¥${money2(b.total)}　还欠 ¥${money2(b.remain)}",
-                                pick == b.id
+                                on
                             ) {
-                                pick = b.id
-                                amount = money(b.remain)
+                                picks = if (on) picks - b.id else picks + b.id
+                                syncAmount(picks)
                             }
                         }
-                        PayPick("不指定单 / 冲总欠款", pick == null) {
-                            pick = null
+                        PayPick("不指定单 / 冲总欠款", picks.isEmpty()) {
+                            picks = emptySet()
+                            amount = ""
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -796,7 +804,14 @@ fun CustomerDetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     amount.toDoubleOrNull()?.let {
-                        if (it > 0) Repo.saveRepay(customerId, it, note.trim(), pick, way)
+                        if (it > 0) {
+                            if (picks.isEmpty()) {
+                                Repo.saveRepay(customerId, it, note.trim(), null, way)
+                            } else {
+                                // 勾了几张就一张张冲，一次记完
+                                Repo.saveRepayMulti(customerId, it, note.trim(), way, picks.toList())
+                            }
+                        }
                     }
                     repay = false
                     rev++
