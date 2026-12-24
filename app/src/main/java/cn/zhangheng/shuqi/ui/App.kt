@@ -43,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,9 +139,25 @@ fun App() {
     // 进来挑客户开单时是另一条链路，单独记自己的滚动位置
     val pickUi = rememberSaveable(saver = CustomersUiSaver) { CustomersUi() }
 
-    val go: (Route) -> Unit = { r -> stack.add(r) }
-    val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
-    val tab: (Route) -> Unit = { r -> stack.clear(); stack.add(r) }
+    // 换页 / 返回 / 切标签之前统一收键盘：不然刚填完一半跳走，键盘还挂在新页面上，
+    // 新页面被顶上去半屏，看着像"跳错了地方"
+    val focusMgr = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hideKeys: () -> Unit = {
+        focusMgr.clearFocus()
+        keyboard?.hide()
+    }
+
+    val go: (Route) -> Unit = { r -> hideKeys(); stack.add(r) }
+    val back: () -> Unit = {
+        hideKeys()
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+    val tab: (Route) -> Unit = { r ->
+        hideKeys()
+        stack.clear()
+        stack.add(r)
+    }
     // 写库之后调它：页面把 DataRev.v 当查询 key，自己会重新取数，不再销毁整棵界面
     // Repo 那层的聚合结果也一并作废，别让下一屏读到旧数
     val refresh: () -> Unit = {
@@ -292,9 +310,8 @@ fun App() {
             .fillMaxSize()
             .background(BgColor)
             .statusBarsPadding()
-            // 开了 edge-to-edge 之后软键盘不会自动把内容顶上去，
-            // 开单页最下面的备注框会被键盘挡住；在这里统一让位
-            .imePadding()
+            // 点空白处把键盘收掉：填完表单直接点别的地方就能收起，不用去按返回键
+            .hideKeyboardOnBlankTap()
     ) {
         // 有底部标签栏的页面由 BottomBar 自己让开系统手势区；
         // 压栈进来的页面（开单、编辑、客户详情、库存、记账单、备份、同步、选点地图…）
@@ -303,6 +320,11 @@ fun App() {
         Box(
             Modifier
                 .weight(1f)
+                // 开了 edge-to-edge 之后软键盘不会自动把内容顶上去，
+                // 开单页最下面的备注框会被键盘挡住；在这里统一让位。
+                // 让位只作用在内容区：底部标签栏别再被键盘顶上来、压在候选词上面，
+                // 键盘弹着的时候它就留在键盘底下，看不见也不误触
+                .imePadding()
                 // 键盘弹出来的时候键盘已经盖住导航栏了，这时候别再叠一层导航栏间距，
                 // 不然键盘上方会多出一条莫名其妙的缝
                 .then(
