@@ -282,26 +282,34 @@ fun CustomerEditScreen(customerId: Long?, onSaved: (Long) -> Unit, onBack: () ->
                 Hint("地址可以手写；点「地图选点」既能搜地名，也能用「当前位置」一键取门口坐标，选完连地址一起带回来。")
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(onClick = requestExit, modifier = Modifier.weight(1f)) { Text("取消") }
-                androidx.compose.material3.Button(
-                    onClick = {
-                        if (name.isBlank()) return@Button
-                        val id = Repo.saveCustomer(customerId, name.trim(), note, phones, addrs)
-                        onSaved(id)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(2f)
-                ) { Text(if (customerId == null) "保存客户" else "保存修改") }
-            }
-            Spacer(Modifier.height(72.dp))
+            Spacer(Modifier.height(12.dp))
         }
         BackToTopButton(
             editScroll,
             Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 18.dp)
+                .padding(end = 14.dp, bottom = 78.dp)
         )
+        }
+
+        // 保存 / 取消常驻底部：客户表单填起来长，滚到哪都能直接保存
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TextButton(onClick = requestExit, modifier = Modifier.weight(1f)) { Text("取消") }
+            androidx.compose.material3.Button(
+                onClick = {
+                    if (name.isBlank()) return@Button
+                    val id = Repo.saveCustomer(customerId, name.trim(), note, phones, addrs)
+                    onSaved(id)
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(2f)
+            ) { Text(if (customerId == null) "保存客户" else "保存修改") }
         }
     }
 

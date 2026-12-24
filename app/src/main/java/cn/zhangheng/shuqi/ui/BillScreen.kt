@@ -130,6 +130,50 @@ fun BillScreen(
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
     BackHandler { requestExit() }
 
+    // 保存逻辑抽出来：按钮挪到表单底部，别浮在屏幕下面挡内容
+    val doSave: () -> Unit = save@{
+        val lines = types.mapNotNull { t ->
+            // 押/卖断的瓶也是从店里拿走的满瓶，气钱一样算在这张单上
+            val q = (qty[t.id] ?: 0) + (depQty[t.id] ?: 0)
+            if (q > 0) BillLine(t.id, q, p(t)) else null
+        }
+        // 金额没填或填 0 的额外项不落库，名字空着就给个通用名
+        val ex = extras
+            .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
+            .filter { it.amount > 0 }
+        // 押出去 / 卖断的瓶：qty 里已经含了它们的只数和气钱，
+        // 这里只标一下「其中这几只不用还瓶」，押金/瓶款还写在额外收费里
+        val btl = types.mapNotNull { t ->
+            val n = depQty[t.id] ?: 0
+            if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null
+        }
+        if (lines.isEmpty() && ex.isEmpty() && btl.isEmpty()) return@save
+        if (isEdit && billId != null) {
+            Repo.updateBill(
+                billId, lines,
+                cash.toDoubleOrNull() ?: 0.0,
+                wechat.toDoubleOrNull() ?: 0.0,
+                alipay.toDoubleOrNull() ?: 0.0,
+                ret.filter { it.value > 0 },
+                note.trim(),
+                ex,
+                btl
+            )
+        } else {
+            Repo.saveBill(
+                customerId, lines,
+                cash.toDoubleOrNull() ?: 0.0,
+                wechat.toDoubleOrNull() ?: 0.0,
+                alipay.toDoubleOrNull() ?: 0.0,
+                ret.filter { it.value > 0 },
+                note.trim(),
+                ex,
+                btl
+            )
+        }
+        onSaved()
+    }
+
     Column(Modifier.fillMaxSize()) {
         AppBar(
             title = if (isEdit) "改单 · ${c?.name ?: ""}" else "开单 · ${c?.name ?: ""}",
@@ -391,7 +435,21 @@ fun BillScreen(
                     colors = fieldColors()
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
+            // 保存 / 取消跟着表单走，滚到最后才出现，不再浮在底部挡内容
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = requestExit,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) { Text("取消") }
+                Button(
+                    onClick = doSave,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1.8f)
+                ) { Text(if (isEdit) "保存修改" else "保存这一单") }
+            }
+            Spacer(Modifier.height(10.dp))
         }
         // 回顶按钮只贴滚动区，别混进底部按钮那一行
         BackToTopButton(
@@ -400,62 +458,6 @@ fun BillScreen(
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 18.dp)
         )
-        }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(Color.White)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(onClick = requestExit, shape = RoundedCornerShape(12.dp)) { Text("取消") }
-            Button(
-                onClick = {
-                    val lines = types.mapNotNull { t ->
-                        // 押/卖断的瓶也是从店里拿走的满瓶，气钱一样算在这张单上
-                        val q = (qty[t.id] ?: 0) + (depQty[t.id] ?: 0)
-                        if (q > 0) BillLine(t.id, q, p(t)) else null
-                    }
-                    // 金额没填或填 0 的额外项不落库，名字空着就给个通用名
-                    val ex = extras
-                        .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
-                        .filter { it.amount > 0 }
-                    // 押出去 / 卖断的瓶：qty 里已经含了它们的只数和气钱，
-                    // 这里只标一下「其中这几只不用还瓶」，押金/瓶款还写在额外收费里
-                    val btl = types.mapNotNull { t ->
-                        val n = depQty[t.id] ?: 0
-                        if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null
-                    }
-                    if (lines.isEmpty() && ex.isEmpty() && btl.isEmpty()) return@Button
-                    if (isEdit && billId != null) {
-                        Repo.updateBill(
-                            billId, lines,
-                            cash.toDoubleOrNull() ?: 0.0,
-                            wechat.toDoubleOrNull() ?: 0.0,
-                            alipay.toDoubleOrNull() ?: 0.0,
-                            ret.filter { it.value > 0 },
-                            note.trim(),
-                            ex,
-                            btl
-                        )
-                    } else {
-                        Repo.saveBill(
-                            customerId, lines,
-                            cash.toDoubleOrNull() ?: 0.0,
-                            wechat.toDoubleOrNull() ?: 0.0,
-                            alipay.toDoubleOrNull() ?: 0.0,
-                            ret.filter { it.value > 0 },
-                            note.trim(),
-                            ex,
-                            btl
-                        )
-                    }
-                    onSaved()
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            ) { Text(if (isEdit) "保存修改" else "保存这一单") }
         }
     }
 
