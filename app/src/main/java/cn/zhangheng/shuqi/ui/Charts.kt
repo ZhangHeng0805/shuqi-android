@@ -179,7 +179,9 @@ fun PayMixCard(
     repay: Double,
     /** 首页可以切到别的日子，标题跟着走，别再写死「今日」 */
     title: String = "今日收款构成",
-    dayWord: String = "今天"
+    dayWord: String = "今天",
+    /** 合计上面多一句说明（比如「合计是毛收，实收已扣开销和付气站」） */
+    hint: String = ""
 ) {
     val total = cash + wechat + alipay + repay
     CardBox {
@@ -187,6 +189,10 @@ fun PayMixCard(
             Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkDark)
             Spacer(Modifier.weight(1f))
             Text("合计 ¥${money2(total)}", fontSize = 11.sp, color = if (total > 0) Ink2 else Sub)
+        }
+        if (hint.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(hint, fontSize = 10.sp, color = Sub, lineHeight = 14.sp)
         }
         Spacer(Modifier.height(10.dp))
 

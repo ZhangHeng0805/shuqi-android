@@ -1728,6 +1728,8 @@ object Repo {
             fillAmount = fillAmount,
             fillPaid = fillPaid,
             fillCredit = fillCredit,
+            // 记账单里的开销按 ts 落在这一天里算，跟「实收」扣的是同一段
+            cashOut = cashOutSum(from, to),
             fullLeft = st.sumOf { it.full },
             emptyLeft = st.sumOf { it.empty },
             atCustomer = st.sumOf { it.atCustomer },

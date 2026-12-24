@@ -278,6 +278,8 @@ data class DayReport(
     val fillAmount: Double = 0.0,
     val fillPaid: Double = 0.0,
     val fillCredit: Double = 0.0,
+    /** 记账单里这段时间记的开销（买烟、加油、修车这类） */
+    val cashOut: Double = 0.0,
     val fullLeft: Int = 0,
     val emptyLeft: Int = 0,
     val atCustomer: Int = 0,
