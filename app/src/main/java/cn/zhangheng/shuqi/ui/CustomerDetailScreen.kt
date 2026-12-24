@@ -355,7 +355,7 @@ fun CustomerDetailScreen(
                 }
             }
 
-            // ---- 三类记录：开单 / 收款 / 退瓶，标签并列 + 日期检索 ----
+            // ---- 三类记录：开单 / 收款 / 收瓶（客户把空瓶退回来），标签并列 + 日期检索 ----
             val paysAll = data.pays
             val retsAll = data.rets
             val todayStart = remember {
@@ -393,7 +393,7 @@ fun CustomerDetailScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 FilterChip("开单 ${billsIn.size}", -1, detTab == "开单") { detTab = "开单" }
                 FilterChip("收款 ${paysIn.size}", -1, detTab == "收款") { detTab = "收款" }
-                FilterChip("退瓶 ${retsIn.size}", -1, detTab == "退瓶") { detTab = "退瓶" }
+                FilterChip("收瓶 ${retsIn.size}", -1, detTab == "退瓶") { detTab = "退瓶" }
             }
             Row(
                 Modifier
@@ -577,8 +577,8 @@ fun CustomerDetailScreen(
             if (detTab == "退瓶") {
                 if (retsIn.isEmpty()) {
                     Hint(
-                        if (detDate == "全部时间") "还没有退瓶记录，点上面「收回空瓶」记一笔。"
-                        else "这段时间没有退瓶记录。"
+                        if (detDate == "全部时间") "还没有收瓶记录，点上面「收回空瓶」记一笔。"
+                        else "这段时间没有收瓶记录。"
                     )
                 } else {
                     val retMix = retsIn.groupBy { it.typeName }
@@ -598,7 +598,7 @@ fun CustomerDetailScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         "${r.typeName}　${r.qty} 只" +
-                                            if (r.billTs != null) "　（${dateTime(r.billTs)} 的单退的）" else "",
+                                            if (r.billTs != null) "　（${dateTime(r.billTs)} 那单收的）" else "",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -673,7 +673,7 @@ fun CustomerDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text("这次收回 $totalGot 只", fontSize = 12.sp, color = Ink2)
-                    Hint("收回的空瓶直接进店里空瓶，客户的欠瓶跟着减；填错了记完可以在退瓶记录里删。")
+                    Hint("收回的空瓶直接进店里空瓶，客户的欠瓶跟着减；填错了记完可以在收瓶记录里删。")
                 }
             },
             confirmButton = {
@@ -692,7 +692,7 @@ fun CustomerDetailScreen(
     if (delRetId != null) {
         AlertDialog(
             onDismissRequest = { delRet = null },
-            title = { Text("删掉这条退瓶记录？", fontSize = 16.sp) },
+            title = { Text("删掉这条收瓶记录？", fontSize = 16.sp) },
             text = {
                 Text(
                     "删了这次收回的空瓶会退回成客户欠的瓶，店里空瓶也一起减回去，不能撤销。",
