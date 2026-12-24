@@ -713,8 +713,11 @@ fun CustomerDetailScreen(
 
     if (repay) {
         val open = remember(DataRev.v) { Repo.openBills(customerId) }
-        var pick by remember { mutableStateOf<Long?>(null) }
-        var amount by remember { mutableStateOf("") }
+        // 有欠款就默认销最近的一单，金额也带出来：
+        // 以前默认「不指定单」，收完这一单还挂着"未结清"，看着像钱没收到
+        val newest = open.firstOrNull()
+        var pick by remember { mutableStateOf<Long?>(newest?.id) }
+        var amount by remember { mutableStateOf(newest?.let { money(it.remain) } ?: "") }
         var note by remember { mutableStateOf("") }
         var way by remember { mutableStateOf("现金") }
         AlertDialog(
@@ -728,11 +731,12 @@ fun CustomerDetailScreen(
                         Text("这个客户没有挂账的单，收的钱直接冲总欠款。", fontSize = 11.5.sp, color = Sub)
                     } else {
                         Spacer(Modifier.height(8.dp))
-                        Text("挑一单销账（不挑就冲总欠款）", fontSize = 11.5.sp, color = Ink2)
+                        Text(
+                            "默认销最近的一单，可以换成别的；只想先还总欠款就选最后那条",
+                            fontSize = 11.5.sp,
+                            color = Ink2
+                        )
                         Spacer(Modifier.height(4.dp))
-                        PayPick("不指定单 / 冲总欠款", pick == null) {
-                            pick = null
-                        }
                         open.take(8).forEach { b ->
                             PayPick(
                                 "${dateTime(b.ts)}　共 ¥${money2(b.total)}　还欠 ¥${money2(b.remain)}",
@@ -741,6 +745,9 @@ fun CustomerDetailScreen(
                                 pick = b.id
                                 amount = money(b.remain)
                             }
+                        }
+                        PayPick("不指定单 / 冲总欠款", pick == null) {
+                            pick = null
                         }
                     }
                     Spacer(Modifier.height(10.dp))
