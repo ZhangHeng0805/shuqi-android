@@ -748,7 +748,8 @@ private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
                         Text("已收清", fontSize = 10.5.sp, color = Ok)
                         if (b.repaid > 0.001) {
                             Text(
-                                "后收 ¥${money2(b.repaid)}",
+                                "后收 ¥${money2(b.repaid)}" +
+                                    if (b.repaidAt > 0) " · ${dateTime(b.repaidAt)}" else "",
                                 fontSize = 10.sp,
                                 color = Sub,
                                 style = TNUM

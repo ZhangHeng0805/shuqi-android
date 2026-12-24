@@ -97,7 +97,9 @@ data class BillRow(
     /** 上面押/卖断的那几只：qty 里含它们，但它们不用还，算欠瓶时要扣掉 */
     val loose: Int = 0,
     /** 额外收费的明细，形如「装管阀 ¥20.00 · 上楼费 ¥10.00」，没有就是空 */
-    val extraText: String = ""
+    val extraText: String = "",
+    /** 这单的钱是哪天收清的：挂单收款或冲总欠款里最后一笔的时间，0 表示还没收 */
+    val repaidAt: Long = 0L
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001

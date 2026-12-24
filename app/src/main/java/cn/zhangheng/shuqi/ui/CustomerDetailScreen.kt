@@ -508,7 +508,13 @@ fun CustomerDetailScreen(
                                         Text("欠瓶 ${b.dueQty} 只", fontSize = 10.5.sp, color = Warn)
                                     }
                                     if (b.repaid > 0.001) {
-                                        Text("后收 ¥${money2(b.repaid)}", fontSize = 10.sp, color = Sub)
+                                        Text(
+                                            "后收 ¥${money2(b.repaid)}" +
+                                                if (b.repaidAt > 0) " · ${dateTime(b.repaidAt)}" else "",
+                                            fontSize = 10.sp,
+                                            color = Sub,
+                                            style = TNUM
+                                        )
                                     }
                                 }
                             }

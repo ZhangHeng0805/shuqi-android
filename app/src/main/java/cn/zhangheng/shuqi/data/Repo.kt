@@ -1085,6 +1085,7 @@ object Repo {
             SELECT b.id,b.customer_id,c.name,b.ts,b.total,
               b.cash+b.wechat+b.alipay AS paid,b.credit,b.note AS bnote,
               COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0) AS repaid,
+              COALESCE((SELECT MAX(r.ts) FROM repay r WHERE r.bill_id=b.id),0) AS rts,
               (SELECT GROUP_CONCAT(t.name||'×'||i.qty,' ')
                  FROM bill_item i JOIN bottle_type t ON t.id=i.type_id
                  WHERE i.bill_id=b.id) AS s,
@@ -1108,7 +1109,8 @@ object Repo {
                     c.lng("id"), c.lng("customer_id"), c.str("name"), c.lng("ts"),
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
                     c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
-                    c.dbl("examt"), c.str("bbs"), c.int("loose"), c.str("exs")
+                    c.dbl("examt"), c.str("bbs"), c.int("loose"), c.str("exs"),
+                    c.lng("rts")
                 )
             }
         }
@@ -1160,18 +1162,24 @@ object Repo {
         // 不然单据上一直写着"还欠"，客户总欠却已经冲掉了，两处对不上。
         // 同样要把范围放到「这个客户到查询上界为止的所有单」：
         // 只看当前这一段的话，客户还昨天旧账的钱会把今天新开的挂账单冲成「已结清」。
-        val free = HashMap<Long, Double>()
+        // 收款也逐笔留着（时间 + 余额），这样能说清这单是哪天收清的，而不只是一个金额。
+        val free = HashMap<Long, MutableList<DoubleArray>>()
         r().rawQuery(
-            "SELECT customer_id,SUM(amount) FROM repay WHERE bill_id IS NULL GROUP BY customer_id",
+            "SELECT customer_id,ts,amount FROM repay WHERE bill_id IS NULL ORDER BY ts",
             null
         ).use { c ->
-            while (c.moveToNext()) free[c.getLong(0)] = c.getDouble(1)
+            while (c.moveToNext()) {
+                free.getOrPut(c.getLong(0)) { mutableListOf() }
+                    .add(doubleArrayOf(c.getDouble(1), c.getDouble(2)))
+            }
         }
         if (free.isEmpty()) return res
         val addById = HashMap<Long, Double>()
+        val atById = HashMap<Long, Long>()
         val moneySql = """
-            SELECT b.id,b.customer_id,b.credit,
-              COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0) AS repaid
+            SELECT b.id,b.customer_id,b.credit,b.ts,
+              COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0) AS repaid,
+              COALESCE((SELECT MAX(r.ts) FROM repay r WHERE r.bill_id=b.id),0) AS rts
             FROM bill b
             ${if (to != Long.MAX_VALUE) "WHERE b.ts<$to" else ""}
             ORDER BY b.ts
@@ -1179,19 +1187,35 @@ object Repo {
         r().rawQuery(moneySql, null).use { c ->
             while (c.moveToNext()) {
                 val cid = c.getLong(1)
-                val left = free[cid] ?: 0.0
-                if (left <= 0.001) continue
-                val need = (c.getDouble(2) - c.getDouble(3)).coerceAtLeast(0.0)
+                val queue = free[cid] ?: continue
+                var need = (c.getDouble(2) - c.getDouble(4)).coerceAtLeast(0.0)
                 if (need <= 0.001) continue
-                val take = minOf(left, need)
-                addById[c.getLong(0)] = take
-                free[cid] = left - take
+                var taken = 0.0
+                var lastTs = 0L
+                for (e in queue) {
+                    if (need <= 0.001) break
+                    if (e[1] <= 0.001) continue
+                    val take = minOf(e[1], need)
+                    e[1] = e[1] - take
+                    need -= take
+                    taken += take
+                    lastTs = e[0].toLong()
+                }
+                if (taken > 0.001) {
+                    val bid = c.getLong(0)
+                    addById[bid] = taken
+                    atById[bid] = lastTs
+                }
             }
         }
         if (addById.isEmpty()) return res
         return res.map { b ->
             val extra = addById[b.id] ?: 0.0
-            if (extra <= 0.0) b else b.copy(repaid = b.repaid + extra)
+            if (extra <= 0.0) b else b.copy(
+                repaid = b.repaid + extra,
+                // 这单一共收清的日期：冲总欠款的那几笔和直接挂在这单上的收款，取最晚的
+                repaidAt = maxOf(b.repaidAt, atById[b.id] ?: 0L)
+            )
         }
     }
 
