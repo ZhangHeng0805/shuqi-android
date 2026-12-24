@@ -429,7 +429,7 @@ fun HomeScreen(
                                 Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 when {
                                     b.credit <= 0.001 -> Text("已现结", fontSize = 11.sp, color = Ok)
-                                    b.settled -> Text("已结清", fontSize = 11.sp, color = Ok)
+                                    b.settled -> Text("已收清", fontSize = 11.sp, color = Ok)
                                     else -> Text(
                                         "还欠 ¥${money2(b.remain)}",
                                         fontSize = 11.sp,
@@ -717,6 +717,12 @@ private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
         color = Sub,
         lineHeight = 16.sp
     )
+    Text(
+        "「现结」是开单当场付的；「已收清」是开单时挂账、后来在收款里收掉的，下面会带上后收的金额。",
+        fontSize = 10.5.sp,
+        color = Sub,
+        lineHeight = 15.sp
+    )
     d.bills.take(60).forEach { b ->
         Spacer(Modifier.height(7.dp))
         Divider()
@@ -736,7 +742,19 @@ private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
                 Text("¥${money2(b.total)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 when {
                     b.credit <= 0.001 -> Text("现结", fontSize = 10.5.sp, color = Ok)
-                    b.settled -> Text("已结清", fontSize = 10.5.sp, color = Ok)
+                    // 开单时挂账、后来在收款里收掉的，别只写「已结清」：
+                    // 用户记得这张是挂账单，看到"结清"会以为记错了
+                    b.settled -> {
+                        Text("已收清", fontSize = 10.5.sp, color = Ok)
+                        if (b.repaid > 0.001) {
+                            Text(
+                                "后收 ¥${money2(b.repaid)}",
+                                fontSize = 10.sp,
+                                color = Sub,
+                                style = TNUM
+                            )
+                        }
+                    }
                     else -> Text("这单欠 ¥${money2(b.remain)}", fontSize = 10.5.sp, color = Warn)
                 }
             }

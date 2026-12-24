@@ -1115,6 +1115,8 @@ object Repo {
 
         // 客户页「收回空瓶」记的瓶没有挂单：按时间先补最早的单，
         // 这样「这一单还欠几只瓶」才和客户总欠瓶对得上。
+        // 范围必须是「这个客户到查询上界为止的所有单」，不能只看当前这一段，
+        // 否则昨天还的空瓶会把今天新开的单补成「瓶已还清」。
         var res: List<BillRow> = out
         val freeQty = HashMap<Long, Int>()
         r().rawQuery(
@@ -1124,22 +1126,31 @@ object Repo {
             while (c.moveToNext()) freeQty[c.getLong(0)] = c.getInt(1)
         }
         if (freeQty.isNotEmpty()) {
-            val addQ = HashMap<Int, Int>()
-            out.withIndex().groupBy { it.value.customerId }.forEach { (cid, items) ->
-                var left = freeQty[cid] ?: 0
-                if (left <= 0) return@forEach
-                items.sortedBy { it.value.ts }.forEach { e ->
-                    if (left <= 0) return@forEach
-                    val need = e.value.qty - e.value.loose - e.value.retQty
-                    if (need <= 0) return@forEach
+            val addQ = HashMap<Long, Int>()
+            val qtySql = """
+                SELECT b.id,b.customer_id,
+                  (SELECT COALESCE(SUM(qty),0) FROM bill_item i WHERE i.bill_id=b.id)
+                    - (SELECT COALESCE(SUM(qty),0) FROM bill_bottle bb WHERE bb.bill_id=b.id)
+                    - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.bill_id=b.id) AS need
+                FROM bill b
+                ${if (to != Long.MAX_VALUE) "WHERE b.ts<$to" else ""}
+                ORDER BY b.ts
+            """.trimIndent()
+            r().rawQuery(qtySql, null).use { c ->
+                while (c.moveToNext()) {
+                    val cid = c.getLong(1)
+                    val left = freeQty[cid] ?: 0
+                    if (left <= 0) continue
+                    val need = c.getInt(2)
+                    if (need <= 0) continue
                     val take = minOf(left, need)
-                    addQ[e.index] = take
-                    left -= take
+                    addQ[c.getLong(0)] = take
+                    freeQty[cid] = left - take
                 }
             }
             if (addQ.isNotEmpty()) {
-                res = out.mapIndexed { i, b ->
-                    val extra = addQ[i] ?: 0
+                res = out.map { b ->
+                    val extra = addQ[b.id] ?: 0
                     if (extra == 0) b else b.copy(retQty = b.retQty + extra)
                 }
             }
@@ -1147,6 +1158,8 @@ object Repo {
 
         // 「冲总欠款」的收款没有挂单：按时间先冲最早的单，
         // 不然单据上一直写着"还欠"，客户总欠却已经冲掉了，两处对不上。
+        // 同样要把范围放到「这个客户到查询上界为止的所有单」：
+        // 只看当前这一段的话，客户还昨天旧账的钱会把今天新开的挂账单冲成「已结清」。
         val free = HashMap<Long, Double>()
         r().rawQuery(
             "SELECT customer_id,SUM(amount) FROM repay WHERE bill_id IS NULL GROUP BY customer_id",
@@ -1155,23 +1168,29 @@ object Repo {
             while (c.moveToNext()) free[c.getLong(0)] = c.getDouble(1)
         }
         if (free.isEmpty()) return res
-        val add = HashMap<Int, Double>()
-        res.withIndex().groupBy { it.value.customerId }.forEach { (cid, items) ->
-            var left = free[cid] ?: 0.0
-            if (left <= 0.001) return@forEach
-            items.sortedBy { it.value.ts }.forEach { e ->
-                if (left <= 0.001) return@forEach
-                val b = e.value
-                val need = (b.credit - b.repaid).coerceAtLeast(0.0)
-                if (need <= 0.001) return@forEach
+        val addById = HashMap<Long, Double>()
+        val moneySql = """
+            SELECT b.id,b.customer_id,b.credit,
+              COALESCE((SELECT SUM(r.amount) FROM repay r WHERE r.bill_id=b.id),0) AS repaid
+            FROM bill b
+            ${if (to != Long.MAX_VALUE) "WHERE b.ts<$to" else ""}
+            ORDER BY b.ts
+        """.trimIndent()
+        r().rawQuery(moneySql, null).use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getLong(1)
+                val left = free[cid] ?: 0.0
+                if (left <= 0.001) continue
+                val need = (c.getDouble(2) - c.getDouble(3)).coerceAtLeast(0.0)
+                if (need <= 0.001) continue
                 val take = minOf(left, need)
-                add[e.index] = take
-                left -= take
+                addById[c.getLong(0)] = take
+                free[cid] = left - take
             }
         }
-        if (add.isEmpty()) return res
-        return res.mapIndexed { i, b ->
-            val extra = add[i] ?: 0.0
+        if (addById.isEmpty()) return res
+        return res.map { b ->
+            val extra = addById[b.id] ?: 0.0
             if (extra <= 0.0) b else b.copy(repaid = b.repaid + extra)
         }
     }

@@ -705,7 +705,7 @@ fun ReportScreen(
                                 Text(
                                     when {
                                         b.credit <= 0.001 -> "已现结"
-                                        b.settled -> "已结清"
+                                        b.settled -> "已收清"
                                         else -> "还欠 ¥${money2(b.remain)}"
                                     },
                                     fontSize = 10.5.sp,
