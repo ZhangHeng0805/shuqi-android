@@ -808,269 +808,201 @@ private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
 private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     val saleIn = rep.cash + rep.wechat + rep.alipay
     val fl = rep.bottleFlow
-    val gross = saleIn + rep.repayTotal + fl.takeIn
-    val spent = rep.cashOut + rep.fillPaid + fl.payOut
-    val net = gross - spent
-    Text(
-        (if (isToday) "结余 = 今天收进来的钱 − 今天花出去的。"
-        else "结余 = 这天收进来的钱 − 这天花出去的。") +
-            "收进来的是开单当场收的 + 收回的旧账 + 押瓶卖瓶收的（挂账的不在这里）；" +
-            "花出去的是记账单里的开销、付给气站的钱、买瓶退瓶的钱。",
-        fontSize = 11.sp,
-        color = Sub,
-        lineHeight = 16.sp
-    )
-    Spacer(Modifier.height(9.dp))
-    Row(verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f)) {
-            Text("开单现收", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
-            Text(
-                "现金 ¥${money(rep.cash)}　微信 ¥${money(rep.wechat)}　支付宝 ¥${money(rep.alipay)}",
-                fontSize = 10.5.sp,
-                color = Sub,
-                lineHeight = 15.sp
-            )
-        }
-        Text("¥${money2(saleIn)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, style = TNUM)
-    }
-    Spacer(Modifier.height(8.dp))
-    Divider()
-    Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (isToday) "今天收回的旧账" else "这天收回的旧账",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = InkDark
-            )
-            Text(
-                "现金 ¥${money(rep.repayCash)}　微信 ¥${money(rep.repayWechat)}　" +
-                    "支付宝 ¥${money(rep.repayAlipay)}",
-                fontSize = 10.5.sp,
-                color = Sub,
-                lineHeight = 15.sp
-            )
-        }
-        Text(
-            "¥${money2(rep.repayTotal)}",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = Ok,
-            style = TNUM
-        )
-    }
-    if (d.repays.isNotEmpty()) {
-        Spacer(Modifier.height(10.dp))
-        Divider()
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "收回旧账 ${d.repays.size} 笔",
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = InkDark
-        )
-        d.repays.take(60).forEach { r ->
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.customerName, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "${timeOnly(r.ts)}　" + (if (r.way.isBlank()) "没记方式" else r.way) +
-                            if (r.billId > 0L) "　销单" else "　冲总欠款",
-                        fontSize = 10.sp,
-                        color = Sub
-                    )
-                }
-                Text("¥${money2(r.amount)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, style = TNUM)
-            }
-        }
-    }
+    val inTotal = saleIn + rep.repayTotal + fl.takeIn
+    val outTotal = rep.cashOut + rep.fillPaid + fl.payOut
+    val net = inTotal - outTotal
+    val word = if (isToday) "今天" else "这天"
 
-    // 押瓶、卖断：钱是这天进来的，按瓶种写清押了几只、卖了几只
-    if (fl.takeIn > 0.001) {
-        Spacer(Modifier.height(10.dp))
-        Divider()
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                "押瓶 / 卖瓶收回",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = InkDark,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                "¥${money2(fl.takeIn)}",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ok,
-                style = TNUM
-            )
-        }
-        fl.types.filter { it.takeIn > 0.001 }.forEach { ft ->
-            Row(Modifier.fillMaxWidth().padding(top = 5.dp), verticalAlignment = Alignment.Top) {
-                Text(ft.typeName, fontSize = 11.5.sp, color = Ink2, modifier = Modifier.width(40.dp))
-                Text(
-                    buildList {
-                        if (ft.depositQty > 0) add("押 ${ft.depositQty} 只 ¥${money2(ft.depositAmount)}")
-                        if (ft.sellQty > 0) add("卖 ${ft.sellQty} 只 ¥${money2(ft.sellAmount)}")
-                    }.joinToString("　"),
-                    fontSize = 11.sp,
-                    color = Sub,
-                    lineHeight = 15.sp,
-                    modifier = Modifier.weight(1f),
-                    style = TNUM
-                )
-            }
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
     Text(
-        "按单看每单当场收了多少：点「卖气」；要按天、按月看：报表 › 概览。",
+        "结余 = $word 收进来的 − $word 花出去的；挂账的钱还没到手，不算在这里。",
         fontSize = 10.5.sp,
         color = Sub,
         lineHeight = 15.sp
     )
 
-    if (spent > 0.001 || fl.takeIn > 0.001) {
-        Spacer(Modifier.height(10.dp))
-        Divider()
-        Spacer(Modifier.height(8.dp))
-        if (spent > 0.001) {
-            Text("花出去的", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+    // ① 收进来的：卖气现收、收回的旧账、押瓶卖瓶各一块
+    LedgerGroup("收进来的", inTotal, Ok, OkSoft, negate = false) {
+        LedgerHead(
+            "开单现收",
+            "现金 ¥${money2(rep.cash)}　微信 ¥${money2(rep.wechat)}　支付宝 ¥${money2(rep.alipay)}",
+            saleIn, Ok
+        )
+        LedgerHead(
+            "收回的旧账",
+            "${d.repays.size} 笔 · 现金 ¥${money2(rep.repayCash)}　微信 ¥${money2(rep.repayWechat)}　" +
+                "支付宝 ¥${money2(rep.repayAlipay)}",
+            rep.repayTotal, Ok
+        )
+        d.repays.take(60).forEach { r ->
+            LedgerItem(
+                timeOnly(r.ts),
+                r.customerName + "　" + (if (r.way.isBlank()) "没记方式" else r.way) +
+                    if (r.billId > 0L) " · 销单" else " · 冲总欠款",
+                r.amount, Ok
+            )
         }
+        if (fl.takeIn > 0.001) {
+            LedgerHead("押瓶 / 卖瓶", "押金和卖断的钱", fl.takeIn, Ok)
+            fl.types.filter { it.takeIn > 0.001 }.forEach { ft ->
+                LedgerItem(
+                    "",
+                    ft.typeName + "　" + buildList {
+                        if (ft.depositQty > 0) add("押 ${ft.depositQty} 只 ¥${money2(ft.depositAmount)}")
+                        if (ft.sellQty > 0) add("卖 ${ft.sellQty} 只 ¥${money2(ft.sellAmount)}")
+                    }.joinToString("　"),
+                    ft.takeIn, Ok
+                )
+            }
+        }
+    }
 
-        if (rep.cashOut > 0.001) {
-            CashSpendHead("记账单里的开销", "买烟、加油、修车这类", rep.cashOut)
-            if (d.cashOuts.isEmpty()) {
-                Text("明细没带出来，去「记账单」里看。", fontSize = 10.sp, color = Sub)
-            } else {
+    // ② 花出去的：记账单开销、付气站、买瓶退瓶
+    if (outTotal > 0.001) {
+        LedgerGroup("花出去的", outTotal, Warn, WarnSoft, negate = true) {
+            if (rep.cashOut > 0.001) {
+                LedgerHead("记账单开销", "买烟、加油、修车这类", rep.cashOut, Warn)
                 d.cashOuts.take(60).forEach { o ->
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
-                        Text(
-                            timeOnly(o.ts),
-                            fontSize = 10.5.sp,
-                            color = Sub,
-                            modifier = Modifier.width(40.dp),
-                            style = TNUM
-                        )
-                        Text(
-                            o.note.ifBlank { "没写用途" },
-                            fontSize = 11.sp,
-                            color = Ink2,
-                            lineHeight = 15.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            "¥${money2(o.amount)}",
-                            fontSize = 11.sp,
-                            color = Warn,
-                            style = TNUM
-                        )
-                    }
+                    LedgerItem(timeOnly(o.ts), o.note.ifBlank { "没写用途" }, o.amount, Warn)
                 }
             }
-        }
-
-        if (rep.fillPaid > 0.001) {
-            CashSpendHead("当场付给气站", "充气时已经结掉的，欠气站的不算", rep.fillPaid)
-            val paidFills = d.fills.filter { it.paid > 0.001 }
-            if (paidFills.isEmpty()) {
-                Text("明细没带出来，去「报表 › 充气」里看。", fontSize = 10.sp, color = Sub)
-            } else {
-                paidFills.take(60).forEach { f ->
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
-                        Text(
-                            timeOnly(f.ts),
-                            fontSize = 10.5.sp,
-                            color = Sub,
-                            modifier = Modifier.width(40.dp),
-                            style = TNUM
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                buildString {
-                                    append(f.station.ifBlank { "没记气站" })
-                                    if (f.paid < f.amount - 0.001) {
-                                        append("　付 ${money2(f.paid)} / 共 ${money2(f.amount)}")
-                                    }
-                                },
-                                fontSize = 11.sp,
-                                color = Ink2,
-                                lineHeight = 15.sp
-                            )
-                            if (f.items.isNotBlank()) {
-                                Text(f.items, fontSize = 10.sp, color = Sub, lineHeight = 14.sp)
+            if (rep.fillPaid > 0.001) {
+                LedgerHead("付给气站", "当场结掉的，欠气站的不算", rep.fillPaid, Warn)
+                d.fills.filter { it.paid > 0.001 }.take(60).forEach { f ->
+                    LedgerItem(
+                        timeOnly(f.ts),
+                        buildString {
+                            append(f.station.ifBlank { "没记气站" })
+                            if (f.items.isNotBlank()) append("　").append(f.items)
+                            if (f.paid < f.amount - 0.001) {
+                                append("　付 ${money2(f.paid)} / 共 ${money2(f.amount)}")
                             }
-                        }
-                        Text("¥${money2(f.paid)}", fontSize = 11.sp, color = Warn, style = TNUM)
-                    }
+                        },
+                        f.paid, Warn
+                    )
                 }
             }
-        }
-
-        if (fl.payOut > 0.001) {
-            CashSpendHead("买瓶 / 退瓶付出", "库存页记的买卖，钱花在瓶子上", fl.payOut)
-            fl.types.filter { it.payOut > 0.001 }.forEach { ft ->
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Top) {
-                    Text(ft.typeName, fontSize = 11.sp, color = Ink2, modifier = Modifier.width(40.dp))
-                    Text(
-                        buildList {
+            if (fl.payOut > 0.001) {
+                LedgerHead("买瓶 / 退瓶", "钱花在瓶子上", fl.payOut, Warn)
+                fl.types.filter { it.payOut > 0.001 }.forEach { ft ->
+                    LedgerItem(
+                        "",
+                        ft.typeName + "　" + buildList {
                             if (ft.buyQty > 0) add("买 ${ft.buyQty} 只 ¥${money2(ft.buyAmount)}")
                             if (ft.backQty > 0) add("退 ${ft.backQty} 只 ¥${money2(ft.backAmount)}")
                         }.joinToString("　"),
-                        fontSize = 11.sp,
-                        color = Sub,
-                        lineHeight = 15.sp,
-                        modifier = Modifier.weight(1f),
-                        style = TNUM
+                        ft.payOut, Warn
                     )
-                    Text("¥${money2(ft.payOut)}", fontSize = 11.sp, color = Warn, style = TNUM)
                 }
             }
         }
+    }
 
-        Spacer(Modifier.height(9.dp))
-        Divider()
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
+    // ③ 结论单独一条，别跟明细混在一起
+    Spacer(Modifier.height(12.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (net < -0.001) DangerSoft else BlueSoft)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
             Text(
-                "收进 ¥${money2(gross)} − 花出 ¥${money2(spent)}",
-                fontSize = 11.5.sp,
+                "收进 ¥${money2(inTotal)} − 花出 ¥${money2(outTotal)}",
+                fontSize = 10.5.sp,
                 color = Sub,
-                modifier = Modifier.weight(1f),
                 style = TNUM
             )
-            Text(
-                "结余 ${moneyNeg(net)}",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (net < -0.001) Warn else Ok,
-                style = TNUM
-            )
+            Text("$word 实际到手", fontSize = 10.sp, color = Sub)
         }
+        Text(
+            "结余 ${moneyNeg(net)}",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (net < -0.001) Warn else Ok,
+            style = TNUM
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        "按单看每单当场收了多少：点「卖气」；要按天、按月看：报表 › 概览。",
+        fontSize = 10.sp,
+        color = Sub,
+        lineHeight = 14.sp
+    )
+}
+
+/** 弹窗里的一大块：带浅底色的标题行（含合计），下面接这一块的明细 */
+@Composable
+private fun LedgerGroup(
+    title: String,
+    total: Double,
+    color: Color,
+    soft: Color,
+    negate: Boolean,
+    content: @Composable () -> Unit
+) {
+    Spacer(Modifier.height(11.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(soft)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = color)
+        Spacer(Modifier.weight(1f))
+        Text(
+            (if (negate) "−¥" else "¥") + money2(total),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            style = TNUM
+        )
+    }
+    Spacer(Modifier.height(3.dp))
+    Column(Modifier.fillMaxWidth()) { content() }
+}
+
+/** 一块里的小标题：名目 + 一句说明 + 这一项的合计 */
+@Composable
+private fun LedgerHead(name: String, hint: String, amount: Double, color: Color) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = InkDark)
+            if (hint.isNotBlank()) Text(hint, fontSize = 10.sp, color = Sub, lineHeight = 14.sp)
+        }
+        Text(
+            "¥${money2(amount)}",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            style = TNUM
+        )
     }
 }
 
-/** 花出去的那一类：标题 + 一句说明 + 合计，下面接明细 */
+/** 小标题下面的一条明细：缩进一层，左边小圆点、时间，右边金额 */
 @Composable
-private fun CashSpendHead(title: String, hint: String, amount: Double) {
+private fun LedgerItem(time: String, text: String, amount: Double, color: Color) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+        Modifier.fillMaxWidth().padding(start = 6.dp, top = 3.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(hint, fontSize = 10.sp, color = Sub)
-        }
-        Text(
-            "−¥${money2(amount)}",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = Warn,
-            style = TNUM
+        Box(
+            Modifier
+                .padding(top = 5.dp, end = 6.dp)
+                .size(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(color.copy(alpha = 0.45f))
         )
+        if (time.isNotBlank()) {
+            Text(time, fontSize = 10.sp, color = Sub, modifier = Modifier.width(38.dp), style = TNUM)
+        }
+        Text(text, fontSize = 10.5.sp, color = Ink2, lineHeight = 15.sp, modifier = Modifier.weight(1f))
+        Text("¥${money2(amount)}", fontSize = 10.5.sp, color = color, style = TNUM)
     }
 }
 
