@@ -814,14 +814,14 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     val word = if (isToday) "今天" else "这天"
 
     Text(
-        "结余 = $word 收进来的 − $word 花出去的；挂账的钱还没到手，不算在这里。",
+        "结余 = $word 收到的钱 − $word 花出去的钱；挂账的钱还没到手，不算在这里。",
         fontSize = 10.5.sp,
         color = Sub,
         lineHeight = 15.sp
     )
 
     // ① 收进来的：卖气现收、收回的旧账、押瓶卖瓶各一块
-    LedgerGroup("收进来的", inTotal, Ok, OkSoft, negate = false) {
+    LedgerGroup("收款", inTotal, Ok, OkSoft, negate = false) {
         LedgerHead(
             "开单现收",
             "现金 ¥${money2(rep.cash)}　微信 ¥${money2(rep.wechat)}　支付宝 ¥${money2(rep.alipay)}",
@@ -858,7 +858,7 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
 
     // ② 花出去的：记账单开销、付气站、买瓶退瓶
     if (outTotal > 0.001) {
-        LedgerGroup("花出去的", outTotal, Warn, WarnSoft, negate = true) {
+        LedgerGroup("支出", outTotal, Warn, WarnSoft, negate = true) {
             if (rep.cashOut > 0.001) {
                 LedgerHead("记账单开销", "买烟、加油、修车这类", rep.cashOut, Warn)
                 d.cashOuts.take(60).forEach { o ->
@@ -909,7 +909,7 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                "收进 ¥${money2(inTotal)} − 花出 ¥${money2(outTotal)}",
+                "收款 ¥${money2(inTotal)} − 支出 ¥${money2(outTotal)}",
                 fontSize = 10.5.sp,
                 color = Sub,
                 style = TNUM
