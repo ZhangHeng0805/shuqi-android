@@ -68,7 +68,7 @@ fun HomeScreen(
     var statDay by remember { mutableStateOf(todayStart()) }
     var pickDay by remember { mutableStateOf(false) }
     val isToday = statDay == todayStart()
-    // 0 不弹；1 卖气、2 实收、3 挂账未结，点金额看它是由哪些单 / 哪几笔收来的
+    // 0 不弹；1 卖气、2 结余、3 挂账未结，点金额看它是由哪些单 / 哪几笔收来的
     var moneyKind by remember { mutableStateOf(0) }
     val rep = remember(DataRev.v, statDay) {
         Repo.report(statDay, statDay + 86400000L)
@@ -114,7 +114,7 @@ fun HomeScreen(
     }
 
     val homeScroll = ui.scroll
-    // 实收 = 收进来的钱 + 瓶进出（押瓶卖瓶收钱、买瓶退瓶花钱）− 这天记的开销 − 付给气站的钱：
+    // 结余 = 收进来的钱 + 瓶进出（押瓶卖瓶收钱、买瓶退瓶花钱）− 这天记的开销 − 付给气站的钱：
     // 只算卖气收的，气站、开销、买瓶一付就看不见了，手上到底剩多少没个数
     val cashIn = rep.cash + rep.wechat + rep.alipay + rep.repayTotal
     val bottleNet = rep.bottleFlow.net
@@ -250,7 +250,7 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth()) {
                     BigKV("卖气", "¥${money2(rep.saleTotal)}", InkDark, Modifier.weight(1f),
                         onClick = { moneyKind = 1 })
-                    BigKV("实收", moneyNeg(cashNet),
+                    BigKV("结余", moneyNeg(cashNet),
                         if (cashNet < -0.001) Warn else Ok, Modifier.weight(1f), TextAlign.Center,
                         onClick = { moneyKind = 2 })
                     BigKV("挂账未结", "¥${money2(rep.debtTotal)}",
@@ -259,7 +259,7 @@ fun HomeScreen(
                 }
                 if (cashSpent > 0.001 || bottleNet > 0.001 || bottleNet < -0.001) {
                     Spacer(Modifier.height(5.dp))
-                    // 把加减写出来，不然「实收」跟卖气差一截，看着像算错了
+                    // 把加减写出来，不然「结余」跟卖气差一截，看着像算错了
                     Text(
                         "收进 ¥${money2(cashIn)}" +
                             (if (bottleNet > 0.001) " + 瓶进出 ¥${money2(bottleNet)}"
@@ -283,9 +283,9 @@ fun HomeScreen(
                 )
                 if (!isToday) {
                     Spacer(Modifier.height(3.dp))
-                    // 卖气/实收/充气都是那一天的，库存和欠款余额没有历史快照，只能是现在的数
+                    // 卖气/结余/充气都是那一天的，库存和欠款余额没有历史快照，只能是现在的数
                     Text(
-                        "卖气和实收是这天的；库存、欠瓶、挂账未结显示的是现在的数。",
+                        "卖气和结余是这天的；库存、欠瓶、挂账未结显示的是现在的数。",
                         fontSize = 9.5.sp,
                         color = Sub.copy(alpha = 0.85f),
                         lineHeight = 14.sp
@@ -410,12 +410,12 @@ fun HomeScreen(
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text("瓶的钱也进实收：买瓶退瓶是花出去，押瓶卖断是收进来", fontSize = 10.sp, color = Sub)
+                    Text("瓶的钱也进结余：买瓶退瓶是花出去，押瓶卖断是收进来", fontSize = 10.sp, color = Sub)
                 }
             }
 
             // 收款构成：开单现收按方式拆开，收回欠款单列一格；
-            // 这两块加起来才是「实收」，别把收回的旧账再并进现金/微信里算两遍
+            // 这两块加起来才是「收进」，别把收回的旧账再并进现金/微信里算两遍
             PayMixCard(
                 cash = rep.cash,
                 wechat = rep.wechat,
@@ -423,8 +423,8 @@ fun HomeScreen(
                 repay = rep.repayTotal,
                 title = if (isToday) "今日收款构成" else "当日收款构成",
                 dayWord = if (isToday) "今天" else "这天",
-                // 实收扣了开销和气站，这里的合计是毛收，别让人以为两边对不上
-                hint = if (cashSpent > 0.001) "这里按收到的钱算（毛收）；上面「实收」再扣掉开销和付给气站的。" else ""
+                // 结余扣了开销和气站，这里的合计是毛收，别让人以为两边对不上
+                hint = if (cashSpent > 0.001) "这里按收到的钱算（毛收）；上面「结余」再扣掉开销和付给气站的。" else ""
             )
 
             if (recent.isNotEmpty()) {
@@ -659,17 +659,17 @@ private fun SmallKV(
     }
 }
 
-/** 首页金额点开后的来源数据：卖气看单、实收看收款笔、未结看欠款客户、充气看气站记录 */
+/** 首页金额点开后的来源数据：卖气看单、结余看收款笔、未结看欠款客户、充气看气站记录 */
 private data class MoneySource(
     val bills: List<BillRow> = emptyList(),
     val repays: List<RepayFlow> = emptyList(),
     val debtors: List<CustomerBrief> = emptyList(),
     val fills: List<FillRow> = emptyList(),
-    /** 记账单里这天记的开销，实收明细里逐笔列出来 */
+    /** 记账单里这天记的开销，结余明细里逐笔列出来 */
     val cashOuts: List<CashOut> = emptyList()
 )
 
-/** kind：1 卖气、2 实收、3 挂账未结；day 是统计的那天 0 点，isToday 只影响几句措辞 */
+/** kind：1 卖气、2 结余、3 挂账未结；day 是统计的那天 0 点，isToday 只影响几句措辞 */
 @Composable
 private fun MoneySourceDialog(
     kind: Int,
@@ -688,7 +688,7 @@ private fun MoneySourceDialog(
             else -> MoneySource(
                 bills = Repo.bills(null, 300, start, dayEnd),
                 repays = Repo.repaysBetween(start, dayEnd),
-                // 实收要扣开销和付气站的钱，明细一起带出来，省得点开再等一次
+                // 结余要扣开销和付气站的钱，明细一起带出来，省得点开再等一次
                 fills = Repo.fills(200, start, dayEnd),
                 cashOuts = Repo.cashOutsBetween(start, dayEnd)
             )
@@ -696,7 +696,7 @@ private fun MoneySourceDialog(
     }
     val title = when (kind) {
         1 -> "卖气"
-        2 -> "实收"
+        2 -> "结余"
         3 -> "挂账未结"
         4 -> "充气费"
         5 -> "已付气站"
@@ -704,7 +704,7 @@ private fun MoneySourceDialog(
     }
     val total = when (kind) {
         1 -> rep.saleTotal
-        // 实收是净额：收进来的减掉开销和付给气站的，标题跟首页那个数保持一致
+        // 结余是净额：收进来的减掉开销和付给气站的，标题跟首页那个数保持一致
         2 -> rep.cash + rep.wechat + rep.alipay + rep.repayTotal + rep.bottleFlow.net -
             rep.cashOut - rep.fillPaid
         3 -> rep.debtTotal
@@ -715,7 +715,7 @@ private fun MoneySourceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            // 实收可能是负数（这天付气站多、卖得少），写成 −¥500.00 更顺眼
+            // 结余可能是负数（这天付气站多、卖得少），写成 −¥500.00 更顺眼
             Text(
                 if (kind == 2) "$title ${moneyNeg(total)}" else "$title ¥${money2(total)}",
                 fontSize = 16.sp,
@@ -812,8 +812,8 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
     val spent = rep.cashOut + rep.fillPaid + fl.payOut
     val net = gross - spent
     Text(
-        (if (isToday) "实收 = 今天收进来的钱 − 今天花出去的。"
-        else "实收 = 这天收进来的钱 − 这天花出去的。") +
+        (if (isToday) "结余 = 今天收进来的钱 − 今天花出去的。"
+        else "结余 = 这天收进来的钱 − 这天花出去的。") +
             "收进来的是开单当场收的 + 收回的旧账 + 押瓶卖瓶收的（挂账的不在这里）；" +
             "花出去的是记账单里的开销、付给气站的钱、买瓶退瓶的钱。",
         fontSize = 11.sp,
@@ -1043,7 +1043,7 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
                 style = TNUM
             )
             Text(
-                "实收 ${moneyNeg(net)}",
+                "结余 ${moneyNeg(net)}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (net < -0.001) Warn else Ok,
