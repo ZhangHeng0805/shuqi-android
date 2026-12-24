@@ -64,6 +64,41 @@ object CallWatch {
 
     fun isOn(): Boolean = receiver != null
 
+    // ---- 开关状态要记住 ----
+    // 以前只认内存里的 receiver，App 一次重启就变回「未开」，用户白设一遍；
+    // 现在把用户的意愿写进偏好，进程一启动就按它接回去。
+
+    /** 用户上次是不是把它打开了 */
+    fun wanted(ctx: Context): Boolean =
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ON, false)
+
+    fun setWanted(ctx: Context, on: Boolean) {
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ON, on).apply()
+    }
+
+    /** 来电识别要的权限：电话状态、通话记录（Android 9 起拿号码要它）、通知（13 起） */
+    fun perms(): Array<String> {
+        val l = mutableListOf(
+            android.Manifest.permission.READ_PHONE_STATE,
+            android.Manifest.permission.READ_CALL_LOG
+        )
+        if (Build.VERSION.SDK_INT >= 33) l += android.Manifest.permission.POST_NOTIFICATIONS
+        return l.toTypedArray()
+    }
+
+    fun hasPerms(ctx: Context): Boolean = perms().all {
+        androidx.core.content.ContextCompat.checkSelfPermission(ctx, it) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 进程一启动就把上次开着的监听接回来（权限被系统收回就先不开，等用户点一下授权） */
+    fun autoStart(ctx: Context) {
+        if (isOn() || !wanted(ctx) || !hasPerms(ctx)) return
+        start(ctx)
+    }
+
     /** 通知栏和弹窗都要用，先建渠道 */
     fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -188,4 +223,6 @@ object CallWatch {
 
     private const val CHANNEL = "incoming_call"
     private const val NOTIFY_ID = 9001
+    private const val PREFS = "settings"
+    private const val KEY_ON = "callWatchOn"
 }

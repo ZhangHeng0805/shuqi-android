@@ -14,5 +14,7 @@ class ShuqiApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Repo.init(this)
+        // 上次开着来电识别的，新进程一起来就接回去，不用再进首页点一次
+        cn.zhangheng.shuqi.util.CallWatch.autoStart(this)
     }
 }

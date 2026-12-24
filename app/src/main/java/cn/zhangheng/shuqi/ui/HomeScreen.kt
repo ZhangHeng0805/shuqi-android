@@ -74,30 +74,21 @@ fun HomeScreen(
         Repo.report(statDay, statDay + 86400000L)
     }
 
-    // 来电识别开关：只监听来电号码，不读通话内容
+    // 来电识别开关：只监听来电号码，不读通话内容；
+    // 开/关都记在偏好里，重启后按上次的状态接着来
     var callOn by remember { mutableStateOf(CallWatch.isOn()) }
-    fun callPerms(): Array<String> {
-        val l = mutableListOf(
-            android.Manifest.permission.READ_PHONE_STATE,
-            android.Manifest.permission.READ_CALL_LOG
-        )
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            l += android.Manifest.permission.POST_NOTIFICATIONS
-        }
-        return l.toTypedArray()
-    }
-
-    fun hasCallPerms(): Boolean = callPerms().all {
-        ContextCompat.checkSelfPermission(ctx, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    }
+    val callPerms: () -> Array<String> = { CallWatch.perms() }
+    val hasCallPerms: () -> Boolean = { CallWatch.hasPerms(ctx) }
 
     val callPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         if (hasCallPerms() && CallWatch.start(ctx)) {
+            CallWatch.setWanted(ctx, true)
             callOn = true
             android.widget.Toast.makeText(ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT).show()
         } else {
+            CallWatch.setWanted(ctx, false)
             callOn = false
             android.widget.Toast.makeText(
                 ctx, "没给权限，来电识别开不了（需要电话和通知权限）",
@@ -106,11 +97,12 @@ fun HomeScreen(
         }
     }
 
-    // 进首页时权限都在就自动接着监听
+    // 进首页时把上次开着的那份监听接回来（Application 里已经试过一次，这里兜个底）
     LaunchedEffect(Unit) {
-        if (hasCallPerms() && !CallWatch.isOn()) {
+        if (CallWatch.wanted(ctx) && hasCallPerms() && !CallWatch.isOn()) {
             if (CallWatch.start(ctx)) callOn = true
         }
+        callOn = CallWatch.isOn()
     }
 
     val homeScroll = ui.scroll
@@ -130,12 +122,14 @@ fun HomeScreen(
         val toggleCall: () -> Unit = {
             if (callOn) {
                 CallWatch.stop(ctx)
+                CallWatch.setWanted(ctx, false)
                 callOn = false
                 android.widget.Toast.makeText(
                     ctx, "来电识别已关闭", android.widget.Toast.LENGTH_SHORT
                 ).show()
             } else if (hasCallPerms()) {
                 if (CallWatch.start(ctx)) {
+                    CallWatch.setWanted(ctx, true)
                     callOn = true
                     android.widget.Toast.makeText(
                         ctx, "来电识别已开启", android.widget.Toast.LENGTH_SHORT
