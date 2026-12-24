@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -509,26 +510,44 @@ fun CustomerEditScreen(
 
 @Composable
 internal fun PayPick(text: String, selected: Boolean, onClick: () -> Unit) {
+    // 每条都做成一格：白底描边，选中的换蓝底 + 蓝框 + 打勾，
+    // 原来只是浅浅变个底色，一眼看不出选的是哪条
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) BlueSoft else Color.Transparent)
+            .background(if (selected) BlueSoft else Color.White)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Blue else LineColor,
+                shape = RoundedCornerShape(9.dp)
+            )
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier
-                .size(14.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(if (selected) Blue else Color(0xFFDDE2EA))
-        )
+                .size(16.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Blue else Color.White)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) Blue else Color(0xFFCBD2DB),
+                    shape = RoundedCornerShape(8.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Text("✓", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
         Spacer(Modifier.width(8.dp))
         Text(
             text,
-            fontSize = 11.5.sp,
-            color = if (selected) Blue else Ink2,
+            fontSize = 12.sp,
+            color = if (selected) Blue else InkDark,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
