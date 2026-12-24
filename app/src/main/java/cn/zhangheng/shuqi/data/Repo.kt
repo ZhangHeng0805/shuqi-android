@@ -633,6 +633,43 @@ object Repo {
         return null
     }
 
+    /**
+     * 按名字找同名客户，新增之前用来防重复。
+     * 只比「去掉两边空格后完全相同」：客户名多是店名或人名，
+     * 用模糊匹配会把「张三」和「张三烧烤」混成一家，反而更难用。
+     * excludeId 是编辑时把自己排除掉。
+     */
+    fun customerByName(name: String, excludeId: Long? = null): CustomerBrief? {
+        val n = name.trim()
+        if (n.isEmpty()) return null
+        val sql = ("""
+            SELECT c.id,c.name,
+              (SELECT phone FROM customer_phone p WHERE p.customer_id=c.id ORDER BY sort,id LIMIT 1) AS phone,
+              (SELECT COALESCE(SUM(credit),0) FROM bill b WHERE b.customer_id=c.id)
+                - (SELECT COALESCE(SUM(amount),0) FROM repay rp WHERE rp.customer_id=c.id) AS debt,
+              (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b2 ON b2.id=i.bill_id
+                 WHERE b2.customer_id=c.id)
+                - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b3 ON b3.id=bb.bill_id
+                     WHERE b3.customer_id=c.id)
+                - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.customer_id=c.id) AS bottles
+            FROM customer c
+            WHERE TRIM(c.name) = ? COLLATE NOCASE
+        """.trimIndent() + if (excludeId != null) " AND c.id<>?" else "") +
+            " ORDER BY c.id LIMIT 1"
+        val args = if (excludeId != null) arrayOf(n, excludeId.toString()) else arrayOf(n)
+        return try {
+            r().rawQuery(sql, args).use { c ->
+                if (c.moveToFirst()) {
+                    CustomerBrief(
+                        c.lng("id"), c.str("name"), c.str("phone"), c.dbl("debt"), c.int("bottles")
+                    )
+                } else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** 只要客户户数时用它：别为了一个数字去跑整张带欠款汇总的客户列表 */
     fun customerCount(): Int = memo("custCount") {
         try {

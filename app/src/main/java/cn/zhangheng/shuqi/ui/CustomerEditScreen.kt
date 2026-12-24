@@ -101,6 +101,27 @@ fun CustomerEditScreen(
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
     BackHandler { requestExit() }
 
+    // 同名客户：打名字的时候就查一次（单行查询，不贵），先在姓名下面提个醒；
+    // 真点保存时再拦一次，避免越攒越多的重复户
+    val sameName = remember(name, customerId) {
+        if (name.trim().isEmpty()) null
+        else Repo.customerByName(name.trim(), excludeId = customerId)
+    }
+    var askDup by remember { mutableStateOf(false) }
+
+    val performSave: () -> Unit = {
+        val id = Repo.saveCustomer(customerId, name.trim(), note, phones, addrs)
+        onSaved(id)
+    }
+    val doSave: () -> Unit = save@{
+        if (name.isBlank()) return@save
+        if (sameName != null) {
+            askDup = true
+            return@save
+        }
+        performSave()
+    }
+
     var mapFor by remember { mutableStateOf(-1) }
 
     // 通讯录选号：系统联系人选择器返回 uri，再读出这个人所有号码
@@ -199,6 +220,38 @@ fun CustomerEditScreen(
                     colors = fieldColors()
                 )
                 Spacer(Modifier.height(10.dp))
+                // 打名字时就提醒有同名客户，省得保存完才发现列表里多了一家
+                sameName?.let { sn ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(WarnSoft)
+                            .then(
+                                if (customerId == null) Modifier.clickable { onSaved(sn.id) }
+                                else Modifier
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            buildString {
+                                append("已有同名客户「${sn.name}」")
+                                if (sn.phone.isNotBlank()) append("（${sn.phone}）")
+                                if (sn.debt > 0.001) append(" 欠 ¥${money2(sn.debt)}")
+                                if (sn.bottles != 0) append(" 欠瓶 ${sn.bottles} 只")
+                            },
+                            fontSize = 11.5.sp,
+                            color = Warn,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (customerId == null) {
+                            Text("用他 ›", fontSize = 11.5.sp, color = Blue, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -325,15 +378,54 @@ fun CustomerEditScreen(
         ) {
             TextButton(onClick = requestExit, modifier = Modifier.weight(1f)) { Text("取消") }
             androidx.compose.material3.Button(
-                onClick = {
-                    if (name.isBlank()) return@Button
-                    val id = Repo.saveCustomer(customerId, name.trim(), note, phones, addrs)
-                    onSaved(id)
-                },
+                onClick = doSave,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(2f)
             ) { Text(if (customerId == null) "保存客户" else "保存修改") }
         }
+    }
+
+    if (askDup) {
+        val sn = sameName
+        AlertDialog(
+            onDismissRequest = { askDup = false },
+            title = {
+                Text(if (customerId == null) "已经有同名客户了" else "这个名字别人在用", fontSize = 16.sp)
+            },
+            text = {
+                Text(
+                    buildString {
+                        append("「${sn?.name ?: name.trim()}」已经在客户列表里")
+                        if (sn != null && sn.phone.isNotBlank()) append("（${sn.phone}）")
+                        if (sn != null && sn.debt > 0.001) append("，还欠 ¥${money2(sn.debt)}")
+                        if (sn != null && sn.bottles != 0) append("，欠瓶 ${sn.bottles} 只")
+                        if (customerId == null) {
+                            append("。\n\n同一家记到原来的客户上更省事：欠款、欠瓶、历史单都在一起，不会拆成两家。")
+                            append("确实不是同一家，再新建一个同名的。")
+                        } else {
+                            append("。\n\n两个客户同名以后不好分辨，要不要换个叫法（比如加个门牌或店名后缀）？")
+                        }
+                    },
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDup = false
+                    if (customerId == null) {
+                        // 直接跳到原来那个客户：在开单链路里就是直接拿他开单
+                        if (sn != null) onSaved(sn.id) else performSave()
+                    }
+                    // 编辑时点这个只关窗，留在页面上接着改名
+                }) { Text(if (customerId == null) "用原来那个" else "我改个名") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askDup = false
+                    performSave()
+                }) { Text(if (customerId == null) "仍要新建" else "就改这个名") }
+            }
+        )
     }
 
     if (askExit) {
