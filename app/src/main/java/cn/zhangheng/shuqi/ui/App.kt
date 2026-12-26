@@ -543,7 +543,9 @@ private fun BottomBar(route: Route, onTab: (Route) -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { (label, icon, r) ->
-                val sel = route == r
+                // 按页面类型比，不比参数：报表会带标签（Report("开单") 从「最近开单 · 全部」跳过来），
+                // 用 == 比参数会不相等，底部这一格就不亮，看着像没跳过去
+                val sel = r::class == route::class
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
