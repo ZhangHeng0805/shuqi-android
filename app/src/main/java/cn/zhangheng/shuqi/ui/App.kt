@@ -70,6 +70,8 @@ sealed interface Route {
     data object Backup : Route
     data object Cash : Route
     data object Sync : Route
+    /** 来电记录：来电识别留下的号码和当时的欠款快照 */
+    data object CallLog : Route
     data class Nav(val lat: Double, val lng: Double, val name: String) : Route
 }
 
@@ -87,6 +89,7 @@ private fun Route.savedKey(): String = when (this) {
     Route.Backup -> "backup"
     Route.Cash -> "cash"
     Route.Sync -> "sync"
+    Route.CallLog -> "calllog"
     is Route.Edit -> "edit|${id ?: -1}"
     is Route.Detail -> "detail|$id"
     is Route.Bill -> "bill|$customerId|${billId ?: -1}"
@@ -106,6 +109,7 @@ private fun routeFromKey(k: String): Route {
         "backup" -> Route.Backup
         "cash" -> Route.Cash
         "sync" -> Route.Sync
+        "calllog" -> Route.CallLog
         "edit" -> Route.Edit(p.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 })
         "detail" -> p.getOrNull(1)?.toLongOrNull()?.let { Route.Detail(it) } ?: Route.Home
         "bill" -> p.getOrNull(1)?.toLongOrNull()?.let {
@@ -461,6 +465,11 @@ fun App() {
                     )
 
                     is Route.Sync -> SyncScreen(onChanged = refresh, onBack = { back() })
+
+                    is Route.CallLog -> CallLogScreen(
+                        onOpenCustomer = { go(Route.Detail(it)) },
+                        onBack = { back() }
+                    )
 
                     is Route.Nav -> NavScreen(
                         lat = r.lat,

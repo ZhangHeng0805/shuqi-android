@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import cn.zhangheng.shuqi.BuildConfig
 import cn.zhangheng.shuqi.data.BillRow
+import cn.zhangheng.shuqi.data.CallLogStat
 import cn.zhangheng.shuqi.data.CashOut
 import cn.zhangheng.shuqi.data.CustomerBrief
 import cn.zhangheng.shuqi.data.DayReport
@@ -460,6 +461,74 @@ fun HomeScreen(
                     }
                 }
             }
+            // 来电记录：每通来电的号码和当时欠款都留在这，点进去看全部。
+            // 卡片常驻（开关没开、还没记录也留一行），不然关着的时候找不到查询入口
+            val callStat = query(DataRev.v, CallWatch.rev) { Repo.callLogStat() }
+                ?: CallLogStat(0, 0, 0)
+            val callRecent = query(DataRev.v, CallWatch.rev) { Repo.callLogs("", 0, 2) }
+            run {
+                SectionTitle(
+                    "来电记录",
+                    if (callStat.today > 0) "今天 ${callStat.today} 通 · 全部 ›" else "全部 ›",
+                    onRight = { onNav(Route.CallLog) }
+                )
+                CardBox(onClick = { onNav(Route.CallLog) }) {
+                    val rows = callRecent.orEmpty()
+                    if (rows.isEmpty()) {
+                        Text(
+                            if (callOn) "还没有来电。客户打进来会自动记下号码和当时的欠款、欠瓶。"
+                            else "来电识别没开，暂时不会记。点右上角的「☎」可以打开。",
+                            fontSize = 11.5.sp,
+                            color = Sub,
+                            lineHeight = 16.sp
+                        )
+                    } else {
+                        rows.forEachIndexed { i, r ->
+                            if (i > 0) Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (r.known && r.name.isNotBlank()) r.name else r.number,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        color = if (r.known) InkDark else Ink2
+                                    )
+                                    Text(
+                                        buildString {
+                                            if (r.known && r.number.isNotBlank()) {
+                                                append(r.number)
+                                                append("　")
+                                            }
+                                            append(dayTime(r.ts))
+                                        },
+                                        fontSize = 11.sp,
+                                        color = Sub,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    when {
+                                        !r.known -> "陌生号码"
+                                        r.debt > 0.001 -> "欠 ¥${money2(r.debt)}"
+                                        r.bottles > 0 -> "欠瓶 ${r.bottles} 只"
+                                        else -> "已结清"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = if (r.known) FontWeight.Bold else FontWeight.Normal,
+                                    color = when {
+                                        !r.known -> Sub
+                                        r.debt > 0.001 -> Warn
+                                        r.bottles > 0 -> Violet
+                                        else -> Ok
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Text(
                 "数据都存在本机，换手机前记得导出备份 ›",
                 fontSize = 10.5.sp,

@@ -379,7 +379,29 @@ data class CashOut(
     val note: String
 )
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
+/**
+ * 一条来电记录。
+ * customerId 为空 = 没认出来（陌生号码）；debt / bottles 是当时的欠款欠瓶快照，
+ * 事后客户还了钱也还能看出「那天他来电时欠多少」。
+ */
+data class CallLogRow(
+    val id: Long,
+    val ts: Long,
+    val number: String,
+    val customerId: Long?,
+    val name: String,
+    val debt: Double,
+    val bottles: Int
+) {
+    val known: Boolean get() = (customerId != null && customerId > 0L) || name.isNotBlank()
+}
+
+/** 来电记录的条数统计 */
+data class CallLogStat(val total: Int, val known: Int, val today: Int) {
+    val unknown: Int get() = (total - known).coerceAtLeast(0)
+}
+
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 13) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -550,6 +572,7 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
 
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('大瓶',15,95,68,0)")
         db.execSQL("INSERT INTO bottle_type(name,weight,sell_price,fill_price,sort) VALUES('小瓶',5,45,32,1)")
+        db.execSQL(CALL_LOG_SQL)
         createCashTables(db)
         createStatTables(db)
         createIndexes(db)
@@ -644,6 +667,11 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
             }
             Repo.rebuildStatsOn(db)
         }
+        // v13：来电识别留个记录，回头能查谁打过电话、当时欠多少
+        if (oldVersion < 13) {
+            db.execSQL(CALL_LOG_SQL)
+            createIndexes(db)
+        }
     }
 
     /** 加列前先看一眼，已经有了就跳过：老库从上上个版本一路升上来时不会撞重名列 */
@@ -683,7 +711,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
             "CREATE INDEX IF NOT EXISTS idx_adj_ts ON stock_adj(ts)",
             "CREATE INDEX IF NOT EXISTS idx_bb_bill ON bill_bottle(bill_id)",
             "CREATE INDEX IF NOT EXISTS idx_bb_type ON bill_bottle(type_id)",
-            "CREATE INDEX IF NOT EXISTS idx_cashout_day ON cash_out(day, ts)"
+            "CREATE INDEX IF NOT EXISTS idx_cashout_day ON cash_out(day, ts)",
+            "CREATE INDEX IF NOT EXISTS idx_call_ts ON call_log(ts)"
         ).forEach {
             try {
                 db.execSQL(it)
@@ -777,5 +806,19 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 12) {
                 type_id INTEGER NOT NULL,
                 kind TEXT NOT NULL DEFAULT '押瓶',
                 qty INTEGER NOT NULL DEFAULT 0)"""
+
+        /**
+         * 来电记录：每通来电留一行，认出客户就带上客户 id 和当时的欠款/欠瓶快照。
+         * 号码只留数字（和 customer_phone 用同一套归一规则），方便按号码搜。
+         */
+        internal const val CALL_LOG_SQL =
+            """CREATE TABLE IF NOT EXISTS call_log(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                number TEXT NOT NULL DEFAULT '',
+                customer_id INTEGER,
+                name TEXT NOT NULL DEFAULT '',
+                debt REAL NOT NULL DEFAULT 0,
+                bottles INTEGER NOT NULL DEFAULT 0)"""
     }
 }

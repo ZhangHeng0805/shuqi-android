@@ -633,6 +633,101 @@ object Repo {
         return null
     }
 
+    // ---- 来电记录 ----
+    // 来电识别每响一次铃就落一条：认出客户就带客户 id 和当时的欠款/欠瓶，
+    // 认不出的也留个号码，回头能查「那天几点谁打过电话」。
+
+    /** 落一条来电记录。号码按 phoneKey 归一，和客户电话一个口径，方便按号码搜。 */
+    fun logCall(
+        number: String,
+        customerId: Long?,
+        name: String,
+        debt: Double,
+        bottles: Int,
+        ts: Long = System.currentTimeMillis()
+    ) {
+        try {
+            w().execSQL(
+                "INSERT INTO call_log(ts,number,customer_id,name,debt,bottles) VALUES(?,?,?,?,?,?)",
+                arrayOf<Any?>(
+                    ts, phoneKey(number), customerId?.takeIf { it > 0L }, name, debt, bottles
+                )
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
+     * 来电记录列表，新的在前。
+     * kind：0 全部、1 只有认出客户的、2 只有陌生号码；keyword 比号码或客户名。
+     * 客户名取现在的名字（left join），客户被删掉了才用当时记下的快照名。
+     */
+    fun callLogs(keyword: String = "", kind: Int = 0, limit: Int = 300): List<CallLogRow> {
+        val k = "%${keyword.trim()}%"
+        // 筛选条件直接拼白名单，别把 kind 当参数传：selectionArgs 都是文本，
+        // '0'=0 在 SQLite 里不成立（文本永远大于数字），会一行都查不出来
+        val kwWhere = if (keyword.trim().isEmpty()) ""
+        else " AND (l.number LIKE ? OR COALESCE(NULLIF(c.name,''), l.name) LIKE ?)"
+        val kindWhere = when (kind) {
+            1 -> " AND (l.customer_id IS NOT NULL OR l.name<>'')"
+            2 -> " AND l.customer_id IS NULL AND l.name=''"
+            else -> ""
+        }
+        val args = mutableListOf<String>()
+        if (kwWhere.isNotEmpty()) {
+            args += k
+            args += k
+        }
+        args += limit.toString()
+        val out = mutableListOf<CallLogRow>()
+        r().rawQuery(
+            """
+            SELECT l.id AS id, l.ts AS ts, l.number AS number, l.customer_id AS cid,
+                   COALESCE(NULLIF(c.name,''), l.name) AS nm, l.debt AS debt, l.bottles AS bottles
+            FROM call_log l
+            LEFT JOIN customer c ON c.id = l.customer_id
+            WHERE 1=1$kwWhere$kindWhere
+            ORDER BY l.ts DESC, l.id DESC
+            LIMIT ?
+            """.trimIndent(),
+            args.toTypedArray()
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += CallLogRow(
+                    id = c.lng("id"),
+                    ts = c.lng("ts"),
+                    number = c.str("number"),
+                    customerId = if (c.isNull(c.getColumnIndexOrThrow("cid"))) null else c.lng("cid"),
+                    name = c.str("nm"),
+                    debt = c.dbl("debt"),
+                    bottles = c.int("bottles")
+                )
+            }
+        }
+        return out
+    }
+
+    /** 记录条数统计：总共 / 认出客户的 / 今天的，页头和首页卡片用 */
+    fun callLogStat(): CallLogStat = try {
+        r().rawQuery(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN customer_id IS NOT NULL OR name<>'' THEN 1 ELSE 0 END) AS known,
+                      SUM(CASE WHEN ts>=? THEN 1 ELSE 0 END) AS today
+               FROM call_log""",
+            arrayOf(todayStart().toString())
+        ).use { c ->
+            if (c.moveToFirst()) CallLogStat(c.getInt(0), c.getInt(1), c.getInt(2))
+            else CallLogStat(0, 0, 0)
+        }
+    } catch (e: Exception) {
+        CallLogStat(0, 0, 0)
+    }
+
+    /** 清空来电记录（调用方负责二次确认） */
+    fun clearCallLogs() {
+        w().execSQL("DELETE FROM call_log")
+    }
+
     /**
      * 按名字找同名客户，新增之前用来防重复。
      * 只比「去掉两边空格后完全相同」：客户名多是店名或人名，

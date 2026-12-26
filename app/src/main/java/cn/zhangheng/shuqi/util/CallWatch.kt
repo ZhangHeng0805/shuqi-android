@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.telephony.TelephonyManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,6 +60,8 @@ object CallWatch {
     var hit by mutableStateOf<Hit?>(null)
     /** 从通知点进来要打开的客户 */
     var openCustomerId by mutableLongStateOf(0L)
+    /** 来电记录有新条目就 +1，首页那张「来电记录」卡片据此刷新 */
+    var rev by mutableIntStateOf(0)
 
     private var receiver: BroadcastReceiver? = null
 
@@ -151,11 +154,31 @@ object CallWatch {
     }
 
     private fun onRinging(ctx: Context, number: String) {
+        val key = try {
+            Repo.phoneKey(number)
+        } catch (e: Exception) {
+            number
+        }
+        if (key.length < 3) return   // 号码都没拿到，没必要留一条空记录
         val c = try {
             Repo.customerByPhone(number)
         } catch (e: Exception) {
             null
-        } ?: return
+        }
+        // 先落一条来电记录：认出来的带客户和当时欠款，认不出的也留号码，回头能查
+        try {
+            Repo.logCall(
+                number = number,
+                customerId = c?.id,
+                name = c?.name.orEmpty(),
+                debt = c?.debt ?: 0.0,
+                bottles = c?.bottles ?: 0
+            )
+            rev += 1
+        } catch (e: Exception) {
+        }
+        if (c == null) return
+
         val last = try {
             Repo.lastBill(c.id)
         } catch (e: Exception) {
