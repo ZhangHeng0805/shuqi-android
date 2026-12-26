@@ -2,6 +2,8 @@ package cn.zhangheng.shuqi.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,13 +58,54 @@ fun CallLogScreen(
     var kw by remember { mutableStateOf("") }
     // 0 全部、1 老客户、2 陌生号码
     var kind by remember { mutableStateOf(0) }
+    // 时间检索，和其它页是同一套：全部时间 / 今日 / 昨天 / 近7天 / 本月 / 自定义
+    var dateFilter by remember { mutableStateOf("全部时间") }
+    var dayFrom by remember { mutableStateOf<Long?>(null) }
+    var dayTo by remember { mutableStateOf<Long?>(null) }
+    var rangePick by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
 
+    val todayStart = remember {
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+    val dStart = when (dateFilter) {
+        "今日" -> todayStart
+        "昨天" -> todayStart - 86400000L
+        "近7天" -> todayStart - 6 * 86400000L
+        "本月" -> java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        "自定义" -> dayFrom ?: 0L
+        else -> 0L
+    }
+    val dEnd = when (dateFilter) {
+        "今日" -> todayStart + 86400000L
+        "昨天" -> todayStart
+        "自定义" -> if (dayTo != null) dayTo!! + 86400000L else Long.MAX_VALUE
+        else -> Long.MAX_VALUE
+    }
+    val allTime = dStart <= 0L && dEnd == Long.MAX_VALUE
+
     // 来电是收到广播时写入的，靠 CallWatch.rev 让这一页跟着刷新
+    // 全局统计给页头和清空弹窗，范围内统计给筛选条的三个数字
     val stat = query(DataRev.v, CallWatch.rev) { Repo.callLogStat() }
-    val list = query(DataRev.v, kw, kind, CallWatch.rev) { Repo.callLogs(kw, kind) }
+    val statIn = if (allTime) stat
+    else query(DataRev.v, CallWatch.rev, dStart, dEnd) { Repo.callLogStat(dStart, dEnd) }
+    val list = query(DataRev.v, kw, kind, dStart, dEnd, CallWatch.rev) {
+        Repo.callLogs(kw, kind, 300, dStart, dEnd)
+    }
     val rows = list.orEmpty()
     val st = stat
+    val stIn = statIn ?: st
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -82,9 +125,47 @@ fun CallLogScreen(
                     .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                FilterChip("全部", st?.total ?: 0, kind == 0) { kind = 0 }
-                FilterChip("老客户", st?.known ?: 0, kind == 1) { kind = 1 }
-                FilterChip("陌生", st?.unknown ?: 0, kind == 2) { kind = 2 }
+                FilterChip("全部", stIn?.total ?: 0, kind == 0) { kind = 0 }
+                FilterChip("老客户", stIn?.known ?: 0, kind == 1) { kind = 1 }
+                FilterChip("陌生", stIn?.unknown ?: 0, kind == 2) { kind = 2 }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                listOf("全部时间", "今日", "昨天", "近7天", "本月", "自定义").forEach { d ->
+                    FilterChip(d, -1, dateFilter == d) {
+                        if (d == "自定义") {
+                            // 点「自定义」直接开日历，单日和区间在同一个弹窗里点完
+                            if (dayFrom == null) dayFrom = todayStart
+                            if (dayTo == null) dayTo = todayStart
+                            dateFilter = "自定义"
+                            rangePick = true
+                        } else {
+                            dateFilter = d
+                            dayFrom = null
+                            dayTo = null
+                        }
+                    }
+                }
+            }
+            if (dateFilter == "自定义") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(rangeText(dayFrom, dayTo), -1, false) { rangePick = true }
+                    FilterChip("清空", -1, false) {
+                        dayFrom = null
+                        dayTo = null
+                        dateFilter = "全部时间"
+                    }
+                }
             }
             OutlinedTextField(
                 value = kw,
@@ -115,6 +196,7 @@ fun CallLogScreen(
                             when {
                                 kwT.isNotBlank() -> "没有匹配的记录。换个号码或名字试试，或者把上面的筛选改回「全部」。"
                                 st?.total == 0 -> "还没有来电记录。\n开启首页顶栏的「☎」之后，来电会自动记下号码；认出老客户还会一起记当时欠多少钱、欠几只瓶。"
+                                !allTime -> "这段时间没有来电记录。换个时间范围试试，或者点「全部时间」。"
                                 else -> "这一类还没有记录。"
                             }
                         )
@@ -123,6 +205,7 @@ fun CallLogScreen(
                     item {
                         Text(
                             "共 ${rows.size} 条" +
+                                (if (!allTime) "（${dateFilter}）" else "") +
                                 if (kwT.isNotBlank()) "（搜「$kwT」）" else "",
                             fontSize = 11.5.sp,
                             color = Sub,
@@ -163,6 +246,21 @@ fun CallLogScreen(
         }
     }
 
+    if (rangePick) {
+        DayRangePickDialog(
+            title = "看哪段时间的来电",
+            initFrom = dayFrom,
+            initTo = dayTo,
+            onPick = { f, t ->
+                dayFrom = f
+                dayTo = t
+                dateFilter = "自定义"
+                rangePick = false
+            },
+            onDismiss = { rangePick = false }
+        )
+    }
+
     if (askClear) {
         AlertDialog(
             onDismissRequest = { askClear = false },
@@ -170,7 +268,8 @@ fun CallLogScreen(
             text = {
                 Text(
                     "一共 ${st?.total ?: 0} 条来电记录会被删掉，删了找不回来。" +
-                        "客户、单据、收款都不受影响。",
+                        "客户、单据、收款都不受影响。" +
+                        if (!allTime) "\n注意：现在是按时间筛过的视图，清空会把全部记录一起删掉。" else "",
                     fontSize = 13.sp
                 )
             },

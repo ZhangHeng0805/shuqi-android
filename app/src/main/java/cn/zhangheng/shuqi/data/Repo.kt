@@ -660,9 +660,16 @@ object Repo {
     /**
      * 来电记录列表，新的在前。
      * kind：0 全部、1 只有认出客户的、2 只有陌生号码；keyword 比号码或客户名。
+     * from/to 是来电时间的半开区间 [from, to)，传默认值就不按时间筛。
      * 客户名取现在的名字（left join），客户被删掉了才用当时记下的快照名。
      */
-    fun callLogs(keyword: String = "", kind: Int = 0, limit: Int = 300): List<CallLogRow> {
+    fun callLogs(
+        keyword: String = "",
+        kind: Int = 0,
+        limit: Int = 300,
+        from: Long = 0L,
+        to: Long = Long.MAX_VALUE
+    ): List<CallLogRow> {
         val k = "%${keyword.trim()}%"
         // 筛选条件直接拼白名单，别把 kind 当参数传：selectionArgs 都是文本，
         // '0'=0 在 SQLite 里不成立（文本永远大于数字），会一行都查不出来
@@ -673,6 +680,9 @@ object Repo {
             2 -> " AND l.customer_id IS NULL AND l.name=''"
             else -> ""
         }
+        // 时间范围是 Long，拼字面量没有注入风险，也避开文本参数和数值列比较的坑
+        val tsWhere = if (from <= 0L && to == Long.MAX_VALUE) ""
+        else " AND l.ts >= $from AND l.ts < $to"
         val args = mutableListOf<String>()
         if (kwWhere.isNotEmpty()) {
             args += k
@@ -686,7 +696,7 @@ object Repo {
                    COALESCE(NULLIF(c.name,''), l.name) AS nm, l.debt AS debt, l.bottles AS bottles
             FROM call_log l
             LEFT JOIN customer c ON c.id = l.customer_id
-            WHERE 1=1$kwWhere$kindWhere
+            WHERE 1=1$tsWhere$kwWhere$kindWhere
             ORDER BY l.ts DESC, l.id DESC
             LIMIT ?
             """.trimIndent(),
@@ -707,18 +717,34 @@ object Repo {
         return out
     }
 
-    /** 记录条数统计：总共 / 认出客户的 / 今天的，页头和首页卡片用 */
-    fun callLogStat(): CallLogStat = try {
+    /**
+     * 记录条数统计：范围内总共 / 范围内认出客户的 / 今天（全局，不跟范围走），
+     * 页头、筛选条和首页卡片用。
+     */
+    fun callLogStat(from: Long = 0L, to: Long = Long.MAX_VALUE): CallLogStat = try {
+        val range = if (from <= 0L && to == Long.MAX_VALUE) ""
+        else " WHERE ts >= $from AND ts < $to"
+        var total = 0
+        var known = 0
         r().rawQuery(
             """SELECT COUNT(*) AS total,
-                      SUM(CASE WHEN customer_id IS NOT NULL OR name<>'' THEN 1 ELSE 0 END) AS known,
-                      SUM(CASE WHEN ts>=? THEN 1 ELSE 0 END) AS today
-               FROM call_log""",
+                      SUM(CASE WHEN customer_id IS NOT NULL OR name<>'' THEN 1 ELSE 0 END) AS known
+               FROM call_log$range""",
+            null
+        ).use { c ->
+            if (c.moveToFirst()) {
+                total = c.getInt(0)
+                known = c.getInt(1)
+            }
+        }
+        var today = 0
+        r().rawQuery(
+            "SELECT COUNT(*) FROM call_log WHERE ts>=?",
             arrayOf(todayStart().toString())
         ).use { c ->
-            if (c.moveToFirst()) CallLogStat(c.getInt(0), c.getInt(1), c.getInt(2))
-            else CallLogStat(0, 0, 0)
+            if (c.moveToFirst()) today = c.getInt(0)
         }
+        CallLogStat(total, known, today)
     } catch (e: Exception) {
         CallLogStat(0, 0, 0)
     }
