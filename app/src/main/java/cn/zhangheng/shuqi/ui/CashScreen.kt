@@ -150,14 +150,14 @@ private fun OutDialog(
                     }
                     FilterChip(
                         if (outDay == today || outDay == today - 86400000L) "选日期"
-                        else "${mdText(outDay)} 改",
+                        else "${dateText(outDay)} 改",
                         -1,
                         outDay != today && outDay != today - 86400000L
                     ) { outPick = true }
                 }
                 Spacer(Modifier.height(8.dp))
                 Hint(
-                    "记在 ${mdText(outDay)}${if (outDay == today) "（今天）" else "（补录）"}，$hint",
+                    "记在 ${dateText(outDay)}${if (outDay == today) "（今天）" else "（补录）"}，$hint",
                     Ink2,
                     Color(0xFFF4F6FA)
                 )
@@ -285,7 +285,7 @@ fun CashScreen(onBack: () -> Unit) {
             // 日结：默认今天，补账可改日期；现金 / 微信 / 支付宝分开填
             CardBox {
                 SectionTitle(
-                    "${mdText(selDay)} ${if (selDay == today) "· 今天" else "· 补账"}",
+                    "${dateText(selDay)} ${if (selDay == today) "· 今天" else "· 补账"}",
                     if (selRec != null) "已记 ¥${money2(selRec!!.amount)}" else "还没记"
                 )
                 Row(

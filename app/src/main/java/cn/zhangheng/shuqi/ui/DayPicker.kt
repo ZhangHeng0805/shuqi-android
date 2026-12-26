@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,13 +89,34 @@ fun DayPickDialog(
     }
 }
 
-/** 日期筛选 chip 上的文字：同一天就写一个日子，不然写成「12月20日 ~ 12月23日」 */
-fun rangeText(from: Long?, to: Long?): String = when {
-    from == null && to == null -> "选日期"
-    from == null -> "~ ${mdText(to)}"
-    to == null -> "${mdText(from)} ~"
-    from == to -> mdText(from)
-    else -> "${mdText(from)} ~ ${mdText(to)}"
+/** 某个时间戳落在哪一年 */
+private fun yearOf(ts: Long): Int =
+    Calendar.getInstance().apply { timeInMillis = ts }.get(Calendar.YEAR)
+
+private fun ymdText(ts: Long): String =
+    java.text.SimpleDateFormat("yyyy年M月d日", java.util.Locale.CHINA).format(java.util.Date(ts))
+
+/** 只要有一头不在今年（跨年查老账、或者选到明年），整段都带年份，免得看着像今年的 */
+private fun needYear(from: Long?, to: Long?): Boolean {
+    val cy = Calendar.getInstance().get(Calendar.YEAR)
+    return (from != null && yearOf(from) != cy) || (to != null && yearOf(to) != cy)
+}
+
+/** 单个日期的文字：不在今年就带上年份，免得补记账看不出是哪一年 */
+fun dateText(ts: Long?): String =
+    if (ts == null) "未选" else if (needYear(ts, null)) ymdText(ts) else mdText(ts)
+
+/** 日期筛选 chip 上的文字：同一天就写一个日子，不然写成「12月20日 ~ 12月23日」；不在今年的带年份 */
+fun rangeText(from: Long?, to: Long?): String {
+    val withYear = needYear(from, to)
+    fun f(ts: Long) = if (withYear) ymdText(ts) else mdText(ts)
+    return when {
+        from == null && to == null -> "选日期"
+        from == null -> "~ ${f(to!!)}"
+        to == null -> "${f(from)} ~"
+        from == to -> f(from)
+        else -> "${f(from)} ~ ${f(to)}"
+    }
 }
 
 /** 当月 1 号 00:00 */
@@ -110,6 +132,12 @@ private fun monthStart(ts: Long): Long = Calendar.getInstance().apply {
 private fun shiftMonth(ts: Long, n: Int): Long = Calendar.getInstance().apply {
     timeInMillis = ts
     add(Calendar.MONTH, n)
+}.timeInMillis
+
+/** 换到同一个月、另一年（1 号不会踩到月末，安全） */
+private fun shiftYear(ts: Long, y: Int): Long = Calendar.getInstance().apply {
+    timeInMillis = ts
+    set(Calendar.YEAR, y)
 }.timeInMillis
 
 /**
@@ -136,22 +164,35 @@ fun DayRangePickDialog(
     // 那样第一下会被当成"终点"，点两个日期反而选不出范围
     var taps by remember { mutableStateOf(0) }
     val today = remember { dayStart(System.currentTimeMillis()) }
+    // 点「2026年12月」进年份面板：一次翻 12 年，不用一个月一个月点
+    var yearMode by remember { mutableStateOf(false) }
+    var yearPage by remember {
+        val y = Calendar.getInstance().apply { timeInMillis = month }.get(Calendar.YEAR)
+        mutableStateOf(y - y % 12)
+    }
 
     val cal = remember(month) {
         Calendar.getInstance().apply { timeInMillis = month }
     }
+    val curYear = cal.get(Calendar.YEAR)
     val offset = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7   // 周一排第一
     val days = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
     val cells = (0 until 42).map { i ->
         val d = i - offset + 1
         if (d in 1..days) month + (d - 1) * 86400000L else null
     }
+    val monthText = java.text.SimpleDateFormat("yyyy年M月", java.util.Locale.CHINA)
+        .format(java.util.Date(month))
 
+    val withYear = needYear(from, to)
+    fun f(ts: Long) = if (withYear) ymdText(ts) else mdText(ts)
+    val hFrom = from
+    val hTo = to
     val headText = when {
-        from == null -> "点一天选单日，点两天选一段"
-        to == null -> "${mdText(from)}（再点一天就是一段）"
-        to == from -> "${mdText(from)}　单日"
-        else -> "${mdText(from)} ~ ${mdText(to)}　共 ${(to!! - from!!) / 86400000L + 1} 天"
+        hFrom == null -> "点一天选单日，点两天选一段"
+        hTo == null -> "${f(hFrom)}（再点一天就是一段）"
+        hTo == hFrom -> "${f(hFrom)}　单日"
+        else -> "${f(hFrom)} ~ ${f(hTo)}　共 ${Math.round((hTo - hFrom) / 86400000.0).toInt() + 1} 天"
     }
 
     Dialog(
@@ -173,73 +214,127 @@ fun DayRangePickDialog(
 
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NavBtn("‹") { month = shiftMonth(month, -1) }
-                    Text(
-                        remember(month) {
-                            java.text.SimpleDateFormat("yyyy年M月", java.util.Locale.CHINA)
-                                .format(java.util.Date(month))
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = InkDark,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                    NavBtn("›") { month = shiftMonth(month, 1) }
+                    NavBtn("‹") {
+                        if (yearMode) yearPage -= 12 else month = shiftMonth(month, -1)
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                yearPage = curYear - curYear % 12
+                                yearMode = !yearMode
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (yearMode) "$yearPage - ${yearPage + 11}" else monthText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text("▾", fontSize = 10.sp, color = Sub)
+                        }
+                    }
+                    NavBtn("›") {
+                        if (yearMode) yearPage += 12 else month = shiftMonth(month, 1)
+                    }
                 }
 
                 Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    listOf("一", "二", "三", "四", "五", "六", "日").forEach {
-                        Text(
-                            it,
-                            fontSize = 11.sp,
-                            color = Sub,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                for (row in 0 until 6) {
-                    Row(Modifier.fillMaxWidth()) {
-                        for (col in 0 until 7) {
-                            val d = cells[row * 7 + col]
-                            Box(
-                                Modifier.weight(1f).height(40.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (d != null) {
-                                    DayCell(
-                                        day = d,
-                                        isFrom = d == from,
-                                        isTo = d == to,
-                                        inRange = from != null && to != null && d > from!! && d < to!!,
-                                        isToday = d == today
-                                    ) {
-                                        when (taps) {
-                                            0 -> {
-                                                from = d
-                                                to = null
-                                                taps = 1
+                // 日历和年份面板占同样高度，切来切去弹窗不会跳
+                Box(Modifier.fillMaxWidth().height(258.dp)) {
+                    if (yearMode) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(4.dp))
+                            for (row in 0 until 4) {
+                                Row(Modifier.fillMaxWidth().height(50.dp)) {
+                                    for (col in 0 until 3) {
+                                        val y = yearPage + row * 3 + col
+                                        Box(
+                                            Modifier.weight(1f).fillMaxHeight().clickable {
+                                                month = shiftYear(month, y)
+                                                yearMode = false
+                                            },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(if (y == curYear) Blue else Color.Transparent)
+                                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    "$y",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (y == curYear) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (y == curYear) Color.White else InkDark
+                                                )
                                             }
-                                            1 -> {
-                                                val s = from
-                                                when {
-                                                    s == null || d == s -> to = d
-                                                    d < s -> {
-                                                        to = s
-                                                        from = d
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth()) {
+                                listOf("一", "二", "三", "四", "五", "六", "日").forEach {
+                                    Text(
+                                        it,
+                                        fontSize = 11.sp,
+                                        color = Sub,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            for (row in 0 until 6) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    for (col in 0 until 7) {
+                                        val d = cells[row * 7 + col]
+                                        Box(
+                                            Modifier.weight(1f).height(40.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (d != null) {
+                                                DayCell(
+                                                    day = d,
+                                                    isFrom = d == from,
+                                                    isTo = d == to,
+                                                    inRange = from != null && to != null && d > from!! && d < to!!,
+                                                    isToday = d == today
+                                                ) {
+                                                    when (taps) {
+                                                        0 -> {
+                                                            from = d
+                                                            to = null
+                                                            taps = 1
+                                                        }
+                                                        1 -> {
+                                                            val s = from
+                                                            when {
+                                                                s == null || d == s -> to = d
+                                                                d < s -> {
+                                                                    to = s
+                                                                    from = d
+                                                                }
+                                                                else -> to = d
+                                                            }
+                                                            taps = 2
+                                                        }
+                                                        // 已经选完一段，再点就是从新的一段开始
+                                                        else -> {
+                                                            from = d
+                                                            to = null
+                                                            taps = 1
+                                                        }
                                                     }
-                                                    else -> to = d
                                                 }
-                                                taps = 2
-                                            }
-                                            // 已经选完一段，再点就是从新的一段开始
-                                            else -> {
-                                                from = d
-                                                to = null
-                                                taps = 1
                                             }
                                         }
                                     }
@@ -259,6 +354,7 @@ fun DayRangePickDialog(
                         from = null
                         to = null
                         taps = 0
+                        yearMode = false
                         month = monthStart(System.currentTimeMillis())
                     }) { Text("重选", fontSize = 13.sp, color = Sub) }
                     Spacer(Modifier.weight(1f))
