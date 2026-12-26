@@ -819,7 +819,7 @@ private fun MoneySourceDialog(
                         .verticalScroll(rememberScrollState())
                 ) {
                     when (kind) {
-                        1 -> SaleSourceBody(data, isToday)
+                        1 -> SaleSourceBody(data, rep, isToday)
                         2 -> CashSourceBody(data, rep, isToday)
                         3 -> DebtSourceBody(data, rep, isToday)
                         else -> ChargeSourceBody(data, kind, isToday)
@@ -831,8 +831,29 @@ private fun MoneySourceDialog(
     )
 }
 
+/** 弹窗顶部的小统计：标签小字、金额加粗，一行塞三个 */
 @Composable
-private fun SaleSourceBody(d: MoneySource, isToday: Boolean) {
+private fun SumCell(label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, fontSize = 10.sp, color = Sub)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tint, style = TNUM)
+    }
+}
+
+@Composable
+private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {    // 应收 = 这天开单的总额；未结 = 这些单现在还欠着的钱；实收按「应收 − 未结」算，
+    // 这样三栏一定对得上，也把「开单时挂账、后来在收款里补收」的单算进去
+    val sum = rep.saleTotal
+    val open = d.bills.filter { !it.settled }.sumOf { it.remain }
+    val got = (sum - open).coerceAtLeast(0.0)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SumCell("应收", "¥${money2(sum)}", InkDark, Modifier.weight(1f))
+        SumCell("实收", "¥${money2(got)}", Ok, Modifier.weight(1f))
+        SumCell("未结", "¥${money2(open)}", if (open > 0.001) Warn else InkDark, Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(8.dp))
+    Divider()
+    Spacer(Modifier.height(8.dp))
     Text(
         (if (isToday) "今天" else "这天") +
             " ${d.bills.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。",
