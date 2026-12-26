@@ -17,6 +17,8 @@ captures/
 *.key
 keystore.properties
 signing.properties
+# 整个 keystore 目录都不进仓库（里面有密钥备注）
+keystore/
 
 # 安装包与产物
 *.apk

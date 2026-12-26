@@ -35,8 +35,8 @@ android {
         applicationId = "cn.zhangheng.shuqi"
         minSdk = 29
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.1.24"
+        versionCode = 36
+        versionName = "1.1.25"
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
         // 只打 64 位：现在在用的手机都是 arm64，光这一条就能把高德那几份 so 砍掉 3 份
@@ -102,13 +102,16 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     // 高德：3D 地图 + POI 搜索
-    implementation("com.amap.api:3dmap:9.8.3")
-    implementation("com.amap.api:search:9.7.1")
+    // 用官网 11.3.300 合包（地图+搜索+定位），jar 和 so 放在 libs / jniLibs：
+    // 官方 maven 上的 3dmap 最高只到 10.0.600，so 还是 4KB 对齐，Android 16KB 页设备会告警甚至地图加载失败；
+    // 11.3.300 的 libAMapSDK_MAP_v11_3_300.so 已是 16KB 对齐
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     // 局域网扫码同步：CameraX 取预览 + ZXing 解二维码
-    implementation("androidx.camera:camera-core:1.3.4")
-    implementation("androidx.camera:camera-camera2:1.3.4")
-    implementation("androidx.camera:camera-lifecycle:1.3.4")
-    implementation("androidx.camera:camera-view:1.3.4")
+    // camera 1.3.x 带的 libimage_processing_util_jni.so 是 4KB 对齐，Android 16KB 页设备会告警，1.7.0 已对齐
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     implementation("com.google.zxing:core:3.5.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
