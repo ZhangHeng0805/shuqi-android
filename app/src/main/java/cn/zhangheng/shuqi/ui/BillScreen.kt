@@ -81,8 +81,8 @@ fun BillScreen(
             if (old != null) {
                 old.lines.forEach { put(it.typeId, money(it.price)) }
             } else {
-                // 新开单默认带上次的成交价：这个客户上次多少就多少，没买过的瓶种用全店最近一次的价，
-                // 都没有才落到瓶种自己的默认售价，省得每次开单都要改一遍价
+                // 新开单默认带这个客户上次的成交价；他没买过的瓶种不预填，
+                // 输入框自然显示瓶种里设的默认售价，省得每次开单都要改一遍价
                 Repo.lastPrices(customerId).forEach { (tid, v) -> put(tid, money(v)) }
             }
         }
