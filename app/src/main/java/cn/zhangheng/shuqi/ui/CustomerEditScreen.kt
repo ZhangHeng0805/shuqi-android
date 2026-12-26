@@ -61,7 +61,9 @@ fun CustomerEditScreen(
     onSaved: (Long) -> Unit,
     onBack: () -> Unit,
     // 从「选客户开单」的搜索框过来时，把刚搜的名字带进来，不用再打一遍
-    prefillName: String = ""
+    prefillName: String = "",
+    // 从「来电记录」的陌生号码过来时把号码带进来，省得回头抄
+    prefillPhone: String = ""
 ) {
     val ctx = LocalContext.current
     val existing = remember { customerId?.let { Repo.customer(it) } }
@@ -70,7 +72,7 @@ fun CustomerEditScreen(
     val phones = remember {
         mutableStateListOf<Pair<String, String>>().apply {
             existing?.phones?.forEach { add(it.phone to it.label) }
-            if (isEmpty()) add("" to "本人")
+            if (isEmpty()) add(prefillPhone.trim() to "本人")
         }
     }
     val addrs = remember {
@@ -91,7 +93,8 @@ fun CustomerEditScreen(
         }
     }
 
-    val startPhones = existing?.phones?.map { it.phone to it.label } ?: emptyList()
+    val startPhones = existing?.phones?.map { it.phone to it.label }
+        ?: if (prefillPhone.isBlank()) emptyList() else listOf(prefillPhone.trim() to "本人")
     val startAddrs = existing?.addrs?.map { AddrInput(it.addr, it.label, it.lat, it.lng) } ?: emptyList()
     // 带进来的名字算「原本就有的」，别一进页面就被当成没保存的改动、点取消还弹一次确认
     val startName = existing?.name ?: prefillName

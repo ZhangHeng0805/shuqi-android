@@ -729,6 +729,26 @@ object Repo {
     }
 
     /**
+     * 从陌生号码建好客户之后，把那条记录认领给这个客户，
+     * 记录页里就不再是「陌生号码」，也点得进客户页了。
+     */
+    fun attachCallLogOwner(logId: Long, customerId: Long) {
+        if (logId <= 0L || customerId <= 0L) return
+        val name = try {
+            customer(customerId)?.name.orEmpty()
+        } catch (e: Exception) {
+            ""
+        }
+        try {
+            w().execSQL(
+                "UPDATE call_log SET customer_id=?, name=? WHERE id=?",
+                arrayOf<Any?>(customerId, name, logId)
+            )
+        } catch (e: Exception) {
+        }
+    }
+
+    /**
      * 按名字找同名客户，新增之前用来防重复。
      * 只比「去掉两边空格后完全相同」：客户名多是店名或人名，
      * 用模糊匹配会把「张三」和「张三烧烤」混成一家，反而更难用。

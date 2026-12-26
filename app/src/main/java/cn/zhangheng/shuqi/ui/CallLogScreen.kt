@@ -46,7 +46,12 @@ import cn.zhangheng.shuqi.util.CallWatch
  * 只存在本机，不进同步 / 导出（换手机时号码不跟着跑）。
  */
 @Composable
-fun CallLogScreen(onOpenCustomer: (Long) -> Unit, onBack: () -> Unit) {
+fun CallLogScreen(
+    onOpenCustomer: (Long) -> Unit,
+    /** 陌生号码一键建客户：把记录 id 和号码带过去，建好后回填这条记录 */
+    onNewCustomer: (logId: Long, number: String) -> Unit,
+    onBack: () -> Unit
+) {
     val ctx = LocalContext.current
     var kw by remember { mutableStateOf("") }
     // 0 全部、1 老客户、2 陌生号码
@@ -134,12 +139,14 @@ fun CallLogScreen(onOpenCustomer: (Long) -> Unit, onBack: () -> Unit) {
                                 } else {
                                     copyNumber(ctx, row.number)
                                 }
-                            }
+                            },
+                            onNewCustomer = { onNewCustomer(row.id, row.number) }
                         )
                     }
                     item {
                         Text(
-                            "记录只保存本机，不会随同步 / 导出带走。点老客户一条可以进他的客户页。",
+                            "记录只保存本机，不会随同步 / 导出带走。" +
+                                "点老客户一条可以进他的客户页；陌生号码点「＋ 建客户」直接建档，号码自动带过去。",
                             fontSize = 11.sp,
                             color = Sub,
                             modifier = Modifier.padding(start = 2.dp, top = 4.dp)
@@ -185,7 +192,7 @@ fun CallLogScreen(onOpenCustomer: (Long) -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-private fun CallLogItem(row: CallLogRow, onClick: () -> Unit) {
+private fun CallLogItem(row: CallLogRow, onClick: () -> Unit, onNewCustomer: () -> Unit) {
     val known = row.known
     val title = if (known && row.name.isNotBlank()) row.name else row.number.ifBlank { "未知号码" }
     val sub = buildString {
@@ -194,7 +201,7 @@ private fun CallLogItem(row: CallLogRow, onClick: () -> Unit) {
             append("　")
         }
         append(dayTime(row.ts))
-        if (!known) append("　点一下复制号码")
+        if (!known) append("　不定人，可点右边建客户")
     }
     CardBox(pad = 12.dp, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,7 +253,22 @@ private fun CallLogItem(row: CallLogRow, onClick: () -> Unit) {
                     }
                 }
             } else {
-                Text("陌生号码", fontSize = 11.sp, color = Sub)
+                // 陌生号码：右上角直接建客户，号码会带到新增页里
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("陌生号码", fontSize = 11.sp, color = Sub)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "＋ 建客户",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Blue)
+                            .clickable { onNewCustomer() }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }

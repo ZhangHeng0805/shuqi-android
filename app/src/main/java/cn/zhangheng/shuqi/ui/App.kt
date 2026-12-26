@@ -58,8 +58,16 @@ sealed interface Route {
      * 新增 / 编辑客户。
      * prefill：从「选客户开单」的搜索框带过来的名字，省得再打一遍；
      * thenBill：客户建好直接进开单页，别先丢到客户详情再让用户点一次「开单记账」。
+     * phone：从「来电记录」的陌生号码带进来的号码；
+     * callLogId：建好之后把那条来电记录认领给新客户。
      */
-    data class Edit(val id: Long?, val prefill: String = "", val thenBill: Boolean = false) : Route
+    data class Edit(
+        val id: Long?,
+        val prefill: String = "",
+        val thenBill: Boolean = false,
+        val phone: String = "",
+        val callLogId: Long = 0L
+    ) : Route
     data class Detail(val id: Long) : Route
     data class Bill(val customerId: Long, val billId: Long? = null) : Route
     data object Fill : Route
@@ -90,7 +98,7 @@ private fun Route.savedKey(): String = when (this) {
     Route.Cash -> "cash"
     Route.Sync -> "sync"
     Route.CallLog -> "calllog"
-    is Route.Edit -> "edit|${id ?: -1}"
+    is Route.Edit -> "edit|${id ?: -1}|${phone}|$callLogId"
     is Route.Detail -> "detail|$id"
     is Route.Bill -> "bill|$customerId|${billId ?: -1}"
     is Route.Report -> "report|${tab.orEmpty()}"
@@ -110,7 +118,11 @@ private fun routeFromKey(k: String): Route {
         "cash" -> Route.Cash
         "sync" -> Route.Sync
         "calllog" -> Route.CallLog
-        "edit" -> Route.Edit(p.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 })
+        "edit" -> Route.Edit(
+            p.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0 },
+            phone = p.getOrNull(2).orEmpty(),
+            callLogId = p.getOrNull(3)?.toLongOrNull() ?: 0L
+        )
         "detail" -> p.getOrNull(1)?.toLongOrNull()?.let { Route.Detail(it) } ?: Route.Home
         "bill" -> p.getOrNull(1)?.toLongOrNull()?.let {
             Route.Bill(it, p.getOrNull(2)?.toLongOrNull()?.takeIf { b -> b > 0 })
@@ -392,8 +404,14 @@ fun App() {
                     is Route.Edit -> CustomerEditScreen(
                         customerId = r.id,
                         prefillName = r.prefill,
+                        prefillPhone = r.phone,
                         onSaved = { id ->
                             refresh()
+                            // 从陌生号码建出来的客户，顺手把那条来电记录认领过去
+                            if (r.callLogId > 0L) {
+                                Repo.attachCallLogOwner(r.callLogId, id)
+                                cn.zhangheng.shuqi.util.CallWatch.rev += 1
+                            }
                             stack.removeLastOrNull()
                             // 从开单链路进来的，客户建好直接开始开单
                             if (r.thenBill) {
@@ -468,6 +486,10 @@ fun App() {
 
                     is Route.CallLog -> CallLogScreen(
                         onOpenCustomer = { go(Route.Detail(it)) },
+                        // 陌生号码一键建客户：号码带过去，建好回填这条记录
+                        onNewCustomer = { logId, number ->
+                            go(Route.Edit(null, phone = number, callLogId = logId))
+                        },
                         onBack = { back() }
                     )
 
