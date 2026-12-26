@@ -128,6 +128,8 @@ fun BillScreen(
     val paid = (cash.toDoubleOrNull() ?: 0.0) + (wechat.toDoubleOrNull() ?: 0.0) +
         (alipay.toDoubleOrNull() ?: 0.0)
     val credit = (total - paid).coerceAtLeast(0.0)
+    // 收的钱比合计还多：改价改低了、实收没跟着改就会出现这种「多收」
+    val over = (paid - total).coerceAtLeast(0.0)
 
     fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras, depQty, depKind)
     val origSig = remember { sig() }
@@ -138,6 +140,7 @@ fun BillScreen(
     }
     val origPaid = remember { (old?.cash ?: 0.0) + (old?.wechat ?: 0.0) + (old?.alipay ?: 0.0) }
     val origCredit = remember { (origTotal - origPaid).coerceAtLeast(0.0) }
+    val origOver = remember { (origPaid - origTotal).coerceAtLeast(0.0) }
     var askMoney by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
@@ -187,9 +190,11 @@ fun BillScreen(
         onSaved()
     }
 
-    // 改单最容易出的错：只改了气价、实收没跟着改，这一单的欠款金额就被悄悄改了。
-    // 出现这种情况（还是挂账状态、且挂账金额跟原单不一样）保存前先问一句
-    val moneyDrift = isEdit && credit > 0.005 && kotlin.math.abs(credit - origCredit) > 0.005
+    // 改单最容易出的错：只改了气价、实收没跟着改，这一单的欠款或多收金额就被悄悄改了。
+    // 两种情况都在保存前问一句：①还挂着账、挂账金额跟原单不一样；②收的钱比合计多（改价改低了实收没减）
+    val creditDrift = credit > 0.005 && kotlin.math.abs(credit - origCredit) > 0.005
+    val overDrift = over > 0.005 && kotlin.math.abs(over - origOver) > 0.005
+    val moneyDrift = isEdit && (creditDrift || overDrift)
     val requestSave: () -> Unit = { if (moneyDrift) askMoney = true else doSave() }
 
     Column(Modifier.fillMaxSize()) {
@@ -438,6 +443,10 @@ fun BillScreen(
                     Spacer(Modifier.height(8.dp))
                     Hint("这一单会挂账 ¥${money2(credit)}，客户欠款里能看到，后面在客户页收款。")
                 }
+                if (over > 0.005) {
+                    Spacer(Modifier.height(8.dp))
+                    Hint("这一单比合计多收了 ¥${money2(over)}，统计里会算成多收，记得核一下是不是改价没改实收。")
+                }
             }
 
             // 备注：可留空，写点这一单才说得清的事（几楼、谁收的、下次带什么）
@@ -510,15 +519,24 @@ fun BillScreen(
             text = {
                 Column {
                     Text("改完这一单：合计 ¥${money2(total)}，实收 ¥${money2(paid)}", fontSize = 13.sp)
-                    Text(
-                        "会挂账 ¥${money2(credit)}" +
-                            if (origCredit > 0.005) "（原单挂账 ¥${money2(origCredit)}）" else "（原单是结清的）",
-                        fontSize = 13.sp,
-                        color = Warn
-                    )
+                    if (credit > 0.005) {
+                        Text(
+                            "会挂账 ¥${money2(credit)}" +
+                                if (origCredit > 0.005) "（原单挂账 ¥${money2(origCredit)}）" else "（原单是结清的）",
+                            fontSize = 13.sp,
+                            color = Warn
+                        )
+                    } else if (over > 0.005) {
+                        Text(
+                            "比合计多收 ¥${money2(over)}" +
+                                if (origOver > 0.005) "（原单多收 ¥${money2(origOver)}）" else "（原单是收平了的）",
+                            fontSize = 13.sp,
+                            color = Warn
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "如果是改了气价、实收忘了跟着改，客户欠款就会被改错。确认就这样保存吗？",
+                        "如果是改了气价、实收忘了跟着改，欠款和多收金额就会被记错。确认就这样保存吗？",
                         fontSize = 12.sp,
                         color = Sub
                     )
