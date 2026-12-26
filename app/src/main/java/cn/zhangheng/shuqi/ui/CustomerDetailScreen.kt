@@ -113,7 +113,7 @@ fun CustomerDetailScreen(
     var retLimit by remember { mutableStateOf(40) }
     var detFrom by custDetailUi.dayFrom
     var detTo by custDetailUi.dayTo
-    var pickWhich by remember { mutableStateOf(0) }
+    var rangePick by remember { mutableStateOf(false) }
 
     if (data == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -404,9 +404,11 @@ fun CustomerDetailScreen(
                 listOf("全部时间", "今日", "昨天", "近7天", "本月", "自定义").forEach { d ->
                     FilterChip(d, -1, detDate == d) {
                         if (d == "自定义") {
+                            // 点「自定义」直接开日历，一个弹窗里单日/区间都能选
                             if (detFrom == null) detFrom = todayStart
                             if (detTo == null) detTo = todayStart
                             detDate = "自定义"
+                            rangePick = true
                         } else {
                             detDate = d
                         }
@@ -415,8 +417,7 @@ fun CustomerDetailScreen(
             }
             if (detDate == "自定义") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip("开始 ${mdText(detFrom)}", -1, false) { pickWhich = 1 }
-                    FilterChip("结束 ${mdText(detTo)}", -1, false) { pickWhich = 2 }
+                    FilterChip(rangeText(detFrom, detTo), -1, false) { rangePick = true }
                     FilterChip("清空", -1, false) {
                         detFrom = null
                         detTo = null
@@ -870,22 +871,18 @@ fun CustomerDetailScreen(
         )
     }
 
-    if (pickWhich != 0) {
-        val which = pickWhich
-        DayPickDialog(
-            title = if (which == 1) "检索开始日期" else "检索结束日期",
-            init = if (which == 1) detFrom else detTo,
-            onPick = { d ->
-                if (which == 1) {
-                    detFrom = d
-                    if (detTo != null && detTo!! < d) detTo = d
-                } else {
-                    detTo = d
-                    if (detFrom != null && detFrom!! > d) detFrom = d
-                }
-                pickWhich = 0
+    if (rangePick) {
+        DayRangePickDialog(
+            title = "检索哪段时间",
+            initFrom = detFrom,
+            initTo = detTo,
+            onPick = { f, t ->
+                detFrom = f
+                detTo = t
+                detDate = "自定义"
+                rangePick = false
             },
-            onDismiss = { pickWhich = 0 }
+            onDismiss = { rangePick = false }
         )
     }
 }

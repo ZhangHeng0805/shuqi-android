@@ -203,7 +203,8 @@ fun CashScreen(onBack: () -> Unit) {
     var dateFilter by remember { mutableStateOf("全部时间") }
     var dayFrom by remember { mutableStateOf<Long?>(null) }
     var dayTo by remember { mutableStateOf<Long?>(null) }
-    var pickWhich by remember { mutableStateOf(0) }
+    var rangePick by remember { mutableStateOf(false) }
+    var pickDay by remember { mutableStateOf(false) }
     // 明细再分「日结 / 开销」，开销不设类别，想找哪笔直接搜备注或金额
     var kindFilter by remember { mutableStateOf("全部") }
     var kw by remember { mutableStateOf("") }
@@ -296,7 +297,7 @@ fun CashScreen(onBack: () -> Unit) {
                     FilterChip("今天", -1, selDay == today) { selDay = today }
                     FilterChip("昨天", -1, selDay == today - 86400000L) { selDay = today - 86400000L }
                     FilterChip("选日期", -1, selDay != today && selDay != today - 86400000L) {
-                        pickWhich = 3
+                        pickDay = true
                     }
                 }
                 if (selDay > today) {
@@ -409,16 +410,17 @@ fun CashScreen(onBack: () -> Unit) {
                         if (d == "自定义") {
                             if (dayFrom == null) dayFrom = today - 6 * 86400000L
                             if (dayTo == null) dayTo = today
-                            pickWhich = 1
+                            dateFilter = "自定义"
+                            rangePick = true
+                        } else {
+                            dateFilter = d
                         }
-                        dateFilter = d
                     }
                 }
             }
             if (dateFilter == "自定义") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip("开始 ${mdText(dayFrom)}", -1, false) { pickWhich = 1 }
-                    FilterChip("结束 ${mdText(dayTo)}", -1, false) { pickWhich = 2 }
+                    FilterChip(rangeText(dayFrom, dayTo), -1, false) { rangePick = true }
                     FilterChip("清空", -1, false) {
                         dayFrom = null
                         dayTo = null
@@ -628,35 +630,30 @@ fun CashScreen(onBack: () -> Unit) {
         )
     }
 
-    if (pickWhich != 0) {
+    if (rangePick) {
+        DayRangePickDialog(
+            title = "明细看哪段时间",
+            initFrom = dayFrom,
+            initTo = dayTo,
+            onPick = { f, t ->
+                dayFrom = f
+                dayTo = t
+                dateFilter = "自定义"
+                rangePick = false
+            },
+            onDismiss = { rangePick = false }
+        )
+    }
+
+    if (pickDay) {
         DayPickDialog(
-            title = when (pickWhich) {
-                1 -> "明细从哪天开始"
-                2 -> "明细到哪天结束"
-                else -> "补记哪一天的账"
-            },
-            init = when (pickWhich) {
-                1 -> dayFrom
-                2 -> dayTo
-                else -> selDay
-            },
+            title = "补记哪一天的账",
+            init = selDay,
             onPick = { d ->
-                when (pickWhich) {
-                    1 -> {
-                        dayFrom = d
-                        if (dayTo != null && dayTo!! < d) dayTo = d
-                        dateFilter = "自定义"
-                    }
-                    2 -> {
-                        dayTo = d
-                        if (dayFrom != null && dayFrom!! > d) dayFrom = d
-                        dateFilter = "自定义"
-                    }
-                    else -> selDay = d
-                }
-                pickWhich = 0
+                selDay = d
+                pickDay = false
             },
-            onDismiss = { pickWhich = 0 }
+            onDismiss = { pickDay = false }
         )
     }
 }
