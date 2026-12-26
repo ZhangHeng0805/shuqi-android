@@ -69,6 +69,17 @@ fun HomeScreen(
     var statDay by remember { mutableStateOf(todayStart()) }
     var pickDay by remember { mutableStateOf(false) }
     val isToday = statDay == todayStart()
+    // 标题跟着选中的日期走：今天写「今日统计」，别的日子直接写日期（12月24日统计，跨年带年份），
+    // 不然翻到别的日子上面还写着「今日统计」，看着像数据串了
+    val statDayText = if (isToday) "今天" else {
+        val y = java.text.SimpleDateFormat("yyyy", java.util.Locale.CHINA)
+        val d = java.util.Date(statDay)
+        java.text.SimpleDateFormat(
+            if (y.format(d) == y.format(java.util.Date())) "M月d日" else "yyyy年M月d日",
+            java.util.Locale.CHINA
+        ).format(d)
+    }
+    val statWord = if (isToday) "今日" else statDayText
     // 0 不弹；1 卖气、2 结余、3 挂账未结，点金额看它是由哪些单 / 哪几笔收来的
     var moneyKind by remember { mutableStateOf(0) }
     val rep = remember(DataRev.v, statDay) {
@@ -194,7 +205,7 @@ fun HomeScreen(
             CardBox {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (isToday) "今日统计" else "当日统计",
+                        "${statWord}统计",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = InkDark
@@ -416,8 +427,8 @@ fun HomeScreen(
                 wechat = rep.wechat,
                 alipay = rep.alipay,
                 repay = rep.repayTotal,
-                title = if (isToday) "今日收款构成" else "当日收款构成",
-                dayWord = if (isToday) "今天" else "这天",
+                title = "${statWord}收款构成",
+                dayWord = statDayText,
                 // 结余扣了开销和气站，这里的合计是毛收，别让人以为两边对不上
                 hint = if (cashSpent > 0.001) "这里按收到的钱算（毛收）；上面「结余」再扣掉开销和付给气站的。" else ""
             )
