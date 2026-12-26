@@ -132,6 +132,13 @@ fun BillScreen(
     fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras, depQty, depKind)
     val origSig = remember { sig() }
     var askExit by remember { mutableStateOf(false) }
+    // 改单时的原单金额：拿它比对，判断这次改动有没有让「合计」和「实收」错开
+    val origTotal = remember {
+        (old?.lines?.sumOf { it.amount } ?: 0.0) + (old?.extras?.sumOf { it.amount } ?: 0.0)
+    }
+    val origPaid = remember { (old?.cash ?: 0.0) + (old?.wechat ?: 0.0) + (old?.alipay ?: 0.0) }
+    val origCredit = remember { (origTotal - origPaid).coerceAtLeast(0.0) }
+    var askMoney by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
     BackHandler { requestExit() }
@@ -179,6 +186,11 @@ fun BillScreen(
         }
         onSaved()
     }
+
+    // 改单最容易出的错：只改了气价、实收没跟着改，这一单的欠款金额就被悄悄改了。
+    // 出现这种情况（还是挂账状态、且挂账金额跟原单不一样）保存前先问一句
+    val moneyDrift = isEdit && credit > 0.005 && kotlin.math.abs(credit - origCredit) > 0.005
+    val requestSave: () -> Unit = { if (moneyDrift) askMoney = true else doSave() }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -450,7 +462,7 @@ fun BillScreen(
                     modifier = Modifier.weight(1f)
                 ) { Text("取消") }
                 Button(
-                    onClick = doSave,
+                    onClick = requestSave,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1.8f)
                 ) { Text(if (isEdit) "保存修改" else "保存这一单") }
@@ -486,6 +498,40 @@ fun BillScreen(
                     askExit = false
                     onBack()
                 }) { Text("放弃返回") }
+            }
+        )
+    }
+
+    // 改单时合计和实收错开的提醒：写清楚差多少、原单差多少，别让人糊里糊涂把欠款改错
+    if (askMoney) {
+        AlertDialog(
+            onDismissRequest = { askMoney = false },
+            title = { Text("实收和合计对不上", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text("改完这一单：合计 ¥${money2(total)}，实收 ¥${money2(paid)}", fontSize = 13.sp)
+                    Text(
+                        "会挂账 ¥${money2(credit)}" +
+                            if (origCredit > 0.005) "（原单挂账 ¥${money2(origCredit)}）" else "（原单是结清的）",
+                        fontSize = 13.sp,
+                        color = Warn
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "如果是改了气价、实收忘了跟着改，客户欠款就会被改错。确认就这样保存吗？",
+                        fontSize = 12.sp,
+                        color = Sub
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askMoney = false
+                    doSave()
+                }) { Text("就这样保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askMoney = false }) { Text("回去改实收") }
             }
         )
     }
