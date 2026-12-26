@@ -17,6 +17,15 @@ val amapKey: String = (
         .trim()
     )
 
+// 固定签名：keystore 和密码都不进仓库（见 .gitignore），本机写在 keystore.properties
+// 有了它，自己手机和分享给别人的包签名一致，能互相覆盖升级，不用卸载丢数据
+val signProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val signStore = signProps.getProperty("storeFile")?.let { rootProject.file(it) }
+val signReady = signStore != null && signStore.exists()
+
 android {
     namespace = "cn.zhangheng.shuqi"
     compileSdk = 36
@@ -37,14 +46,34 @@ android {
         }
     }
 
+    signingConfigs {
+        if (signReady) {
+            create("release") {
+                storeFile = signStore!!
+                storePassword = signProps.getProperty("storePassword")
+                keyAlias = signProps.getProperty("keyAlias")
+                keyPassword = signProps.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // debug 包也用同一把固定签名，否则换电脑重编出来的 debug 包签名不同，
+            // 装到已有数据的手机上会要求先卸载
+            if (signReady) signingConfig = signingConfigs.getByName("release")
+        }
         release {
-            // 分享用的包也从 debug 签名，但代码该压还是要压：
+            // 分享用的包也从固定签名，但代码该压还是要压：
             // dex 从 32MB 压到几 MB，冷启动也会快一点
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            // keystore 没配好时退回系统 debug 签名，至少还能编译
+            signingConfig = if (signReady) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 
