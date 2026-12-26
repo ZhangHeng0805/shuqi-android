@@ -485,7 +485,19 @@ fun HomeScreen(
                     } else {
                         rows.forEachIndexed { i, r ->
                             if (i > 0) Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            // 老客户那一行点一下直接进他的客户页，陌生号码点了进记录页看全部
+                            val cid = r.customerId
+                            val direct = r.known && cid != null && cid > 0L
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        if (direct) onNav(Route.Detail(cid!!))
+                                        else onNav(Route.CallLog)
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         if (r.known && r.name.isNotBlank()) r.name else r.number,
