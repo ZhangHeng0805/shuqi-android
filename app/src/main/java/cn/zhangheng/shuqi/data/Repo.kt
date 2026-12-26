@@ -985,6 +985,41 @@ object Repo {
         }
     }
 
+    /**
+     * 各瓶种上次成交的单价，开单页拿它当默认气价，老客户续单不用每次改价。
+     * 先取这个客户每个瓶种最近一单的价格；这个客户没买过的瓶种，退到全店最近一次的价。
+     * 都没有的瓶种不会出现在结果里，界面继续显示瓶种自己的默认售价。
+     */
+    fun lastPrices(customerId: Long): Map<Long, Double> {
+        val out = HashMap<Long, Double>()
+        val sql = """SELECT i.type_id, i.unit_price
+                     FROM bill_item i
+                     WHERE i.unit_price > 0 AND i.bill_id = (
+                        SELECT b2.id FROM bill_item i2 JOIN bill b2 ON b2.id = i2.bill_id
+                        WHERE i2.type_id = i.type_id AND i2.unit_price > 0%s
+                        ORDER BY b2.ts DESC, b2.id DESC LIMIT 1
+                     )"""
+        // 先铺全店最近一次的价，再用这个客户自己的价盖上去
+        try {
+            r().rawQuery(sql.format(""), null).use { c ->
+                while (c.moveToNext()) out[c.lng("type_id")] = c.dbl("unit_price")
+            }
+        } catch (e: Exception) {
+        }
+        if (customerId > 0L) {
+            try {
+                r().rawQuery(
+                    sql.format(" AND b2.customer_id = $customerId"),
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) out[c.lng("type_id")] = c.dbl("unit_price")
+                }
+            } catch (e: Exception) {
+            }
+        }
+        return out
+    }
+
     fun bill(id: Long): BillDetail? {
         val db = r()
         var head: BillDetail? = null
