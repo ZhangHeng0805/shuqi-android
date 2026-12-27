@@ -142,6 +142,11 @@ fun BillScreen(
     val origCredit = remember { (origTotal - origPaid).coerceAtLeast(0.0) }
     val origOver = remember { (origPaid - origTotal).coerceAtLeast(0.0) }
     var askMoney by remember { mutableStateOf(false) }
+    // 同一客户当天已经开过的单：新开单保存前提醒一次，避免点重了重复记账
+    val todayBills = remember(DataRev.v, customerId) {
+        if (isEdit) emptyList() else Repo.bills(customerId, 30, todayStart())
+    }
+    var askDup by remember { mutableStateOf(false) }
     val dirty = sig() != origSig
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
     BackHandler { requestExit() }
@@ -195,7 +200,15 @@ fun BillScreen(
     val creditDrift = credit > 0.005 && kotlin.math.abs(credit - origCredit) > 0.005
     val overDrift = over > 0.005 && kotlin.math.abs(over - origOver) > 0.005
     val moneyDrift = isEdit && (creditDrift || overDrift)
-    val requestSave: () -> Unit = { if (moneyDrift) askMoney = true else doSave() }
+    // 新开单：这个客户今天已经记过单，先问一句「是不是重复开单」，确认了才落库
+    val dupToday = !isEdit && todayBills.isNotEmpty()
+    val requestSave: () -> Unit = {
+        when {
+            moneyDrift -> askMoney = true
+            dupToday -> askDup = true
+            else -> doSave()
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -213,6 +226,24 @@ fun BillScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 表单顶部就先亮出来，别等点了保存才知道今天已经开过单
+            if (dupToday) {
+                val lastB = todayBills.first()
+                CardBox {
+                    Text(
+                        "今天这客户已经开过 ${todayBills.size} 单",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Warn
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "最近一单 ${timeOnly(lastB.ts)}　${lastB.summary}　¥${money2(lastB.total)}",
+                        fontSize = 11.sp,
+                        color = Sub
+                    )
+                }
+            }
             types.forEach { t ->
                 val q = qty[t.id] ?: 0
                 val have = custBottles[t.id] ?: 0
@@ -550,6 +581,49 @@ fun BillScreen(
             },
             dismissButton = {
                 TextButton(onClick = { askMoney = false }) { Text("回去改实收") }
+            }
+        )
+    }
+
+    // 同一客户当天重复开单的提醒：把这客户今天的单列出来，让人一眼能判断是不是点重了
+    if (askDup) {
+        AlertDialog(
+            onDismissRequest = { askDup = false },
+            title = { Text("今天已经给「${c?.name ?: "这个客户"}」开过 ${todayBills.size} 单", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "今天合计 ¥${money2(todayBills.sumOf { it.total })}，最近 3 单：",
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    todayBills.take(3).forEach { b ->
+                        Text(
+                            "${timeOnly(b.ts)}　${b.summary}　¥${money2(b.total)}" +
+                                if (b.remain > 0.005) "　还欠 ¥${money2(b.remain)}" else "",
+                            fontSize = 12.sp,
+                            color = Sub
+                        )
+                    }
+                    if (todayBills.size > 3) {
+                        Text("……还有 ${todayBills.size - 3} 单", fontSize = 12.sp, color = Sub)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "是不是刚才那一单已经记过了？再存一次就会重复记账。",
+                        fontSize = 12.sp,
+                        color = Warn
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDup = false
+                    doSave()
+                }) { Text("确实还要再开一单") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDup = false }) { Text("回去核对") }
             }
         )
     }
