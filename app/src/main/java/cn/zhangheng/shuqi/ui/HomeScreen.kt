@@ -943,6 +943,15 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
                     }
                     else -> Text("这单欠 ¥${money2(b.remain)}", fontSize = 10.5.sp, color = Warn)
                 }
+                // 钱清了不等于瓶回来了：这单还欠几只空瓶，跟单子一起标出来
+                if (b.dueQty > 0) {
+                    Text(
+                        "欠瓶 ${b.dueQty} 只",
+                        fontSize = 10.5.sp,
+                        color = Violet,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
