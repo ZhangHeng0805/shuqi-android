@@ -9,6 +9,10 @@
 -keep class com.loc.** { *; }
 -dontwarn com.amap.api.**
 -dontwarn com.autonavi.**
+# 11.3.300 合包里带的高德定位融合（com.amap.ams / com.amap.location）会引用
+# 未随包下发的 GnssSoftLocator 等类，R8 会报 missing class，这里只放行告警不保类
+-dontwarn com.amap.ams.**
+-dontwarn com.amap.location.**
 
 # Compose / Kotlin 协程由官方 consumer 规则覆盖，这里不再重复
 
