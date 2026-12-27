@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -254,7 +255,7 @@ fun AppBar(
             Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             if (!subtitle.isNullOrBlank()) {
                 Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = Color.White.copy(alpha = 0.82f), fontSize = 11.5.sp)
+                Text(subtitle, color = Color.White.copy(alpha = 0.72f), fontSize = 11.5.sp)
             }
         }
         if (action2 != null) {
@@ -783,8 +784,12 @@ fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshol
     if (!going && (scroll.value <= threshold || imeOpened())) return
     Row(
         modifier
+            // 半透明毛玻璃底：压在列表上时底下的行、金额还能透出来；
+            // 字用蓝色而不是白字，透出来的深色内容才不至于和按钮字互相对冲
+            .shadow(4.dp, RoundedCornerShape(22.dp), clip = false)
             .clip(RoundedCornerShape(22.dp))
-            .background(Blue)
+            .background(Color.White.copy(alpha = 0.72f))
+            .border(1.dp, Blue.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
             .clickable {
                 if (going) return@clickable
                 going = true
@@ -800,9 +805,9 @@ fun BackToTopButton(scroll: ScrollState, modifier: Modifier = Modifier, threshol
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("↑", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("↑", color = Blue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(4.dp))
-        Text("顶部", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        Text("顶部", color = Blue, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -814,8 +819,11 @@ fun BackToTopButton(scroll: LazyListState, modifier: Modifier = Modifier, thresh
     if (!going && (scroll.firstVisibleItemIndex <= threshold || imeOpened())) return
     Row(
         modifier
+            // 同上：半透明毛玻璃 + 蓝字，压在列表上别把行内容挡死
+            .shadow(4.dp, RoundedCornerShape(22.dp), clip = false)
             .clip(RoundedCornerShape(22.dp))
-            .background(Blue)
+            .background(Color.White.copy(alpha = 0.72f))
+            .border(1.dp, Blue.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
             .clickable {
                 if (going) return@clickable
                 going = true
@@ -831,9 +839,9 @@ fun BackToTopButton(scroll: LazyListState, modifier: Modifier = Modifier, thresh
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("↑", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("↑", color = Blue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(4.dp))
-        Text("顶部", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        Text("顶部", color = Blue, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
