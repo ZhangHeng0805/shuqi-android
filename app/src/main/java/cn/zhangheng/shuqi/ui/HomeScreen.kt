@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,15 +56,20 @@ import cn.zhangheng.shuqi.util.CallWatch
 import kotlinx.coroutines.launch
 
 
+/** 最近开单窗口：每行高度固定，窗口正好露出 5 行 */
+private val RecentRowH = 62.dp
+private val RecentRowGap = 6.dp
+private val RecentListH = RecentRowH * 5 + RecentRowGap * 4
+
 @Composable
-fun HomeScreen(
-    onNav: (Route) -> Unit,
+fun HomeScreen(    onNav: (Route) -> Unit,
     ui: HomeUi = remember { HomeUi() },
     /** 点「今日要提醒」：切到客户页并直接落在未结算那一段 */
     onUnsettled: () -> Unit = { onNav(Route.Customers) }
 ) {
     val stock = remember(DataRev.v) { Repo.stock() }
-    val recent = remember(DataRev.v) { Repo.bills(null, 3) }
+    // 最近开单取一屏多几单，固定区域里滚动看；不再一次只查 3 条
+    val recent = remember(DataRev.v) { Repo.bills(null, 20) }
     // 客户数只要一个数字，别再跑一遍整张客户列表的重查询（以前这里每帧都在查库）
     val custCount = remember(DataRev.v) { Repo.customerCount() }
     val ctx = LocalContext.current
@@ -435,42 +444,63 @@ fun HomeScreen(
 
             if (recent.isNotEmpty()) {
                 SectionTitle("最近开单", "全部 ›", onRight = { onNav(Route.Report("开单")) })
-                recent.forEach { b ->
-                    CardBox(onClick = { onNav(Route.Detail(b.customerId)) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(b.customerName, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${dayTime(b.ts)}　${b.summary}",
-                                    fontSize = 11.5.sp,
-                                    color = Sub,
-                                    lineHeight = 16.sp
-                                )
-                                if (b.extra > 0.001) {
+                // 固定一块区域内部滚动：默认露出最近 5 单，往上翻看更早的；
+                // 这块的滚动位置不往组合外面存，从别的页面退回工作台时自动回到最上面，
+                // 先看到最新那几单，不用再手动滑回去
+                val recentState = remember { LazyListState(0, 0) }
+                LazyColumn(
+                    state = recentState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(RecentListH),
+                    verticalArrangement = Arrangement.spacedBy(RecentRowGap)
+                ) {
+                    items(recent, key = { it.id }) { b ->
+                        // 行高固定成两行字，正好 5 行塞满这块窗口；额外收费挤到第二行末尾，
+                        // 行高就不会一会儿高一会儿低，窗口里也不会露出半行
+                        CardBox(
+                            pad = 12.dp,
+                            modifier = Modifier.height(RecentRowH),
+                            onClick = { onNav(Route.Detail(b.customerId)) }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        "另收 ¥${money2(b.extra)}" +
-                                            if (b.extraText.isNotBlank()) "（${b.extraText}）" else "",
-                                        fontSize = 10.5.sp,
-                                        color = Violet,
-                                        lineHeight = 15.sp
+                                        b.customerName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${dayTime(b.ts)}　${b.summary}" +
+                                            if (b.extra > 0.001) {
+                                                "　另收 ¥${money2(b.extra)}" +
+                                                    if (b.extraText.isNotBlank()) "（${b.extraText}）" else ""
+                                            } else "",
+                                        fontSize = 11.5.sp,
+                                        color = Sub,
+                                        lineHeight = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                when {
-                                    b.credit <= 0.001 && b.over > 0.001 -> Text(
-                                        "多收 ¥${money2(b.over)}",
-                                        fontSize = 11.sp,
-                                        color = Warn
-                                    )
-                                    b.credit <= 0.001 -> Text("已现结", fontSize = 11.sp, color = Ok)
-                                    b.settled -> Text("已收清", fontSize = 11.sp, color = Ok)
-                                    else -> Text(
-                                        "还欠 ¥${money2(b.remain)}",
-                                        fontSize = 11.sp,
-                                        color = Warn
-                                    )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    when {
+                                        b.credit <= 0.001 && b.over > 0.001 -> Text(
+                                            "多收 ¥${money2(b.over)}",
+                                            fontSize = 11.sp,
+                                            color = Warn
+                                        )
+                                        b.credit <= 0.001 -> Text("已现结", fontSize = 11.sp, color = Ok)
+                                        b.settled -> Text("已收清", fontSize = 11.sp, color = Ok)
+                                        else -> Text(
+                                            "还欠 ¥${money2(b.remain)}",
+                                            fontSize = 11.sp,
+                                            color = Warn
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -509,7 +539,7 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
-                                        if (direct) onNav(Route.Detail(cid!!))
+                                        if (direct) onNav(Route.Detail(cid))
                                         else onNav(Route.CallLog)
                                     },
                                 verticalAlignment = Alignment.CenterVertically
