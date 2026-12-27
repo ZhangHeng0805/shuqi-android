@@ -4,5 +4,5 @@ cd /d "%~dp0"
 where pwsh >nul 2>nul && (set "PS=pwsh") || (set "PS=powershell")
 %PS% -NoProfile -ExecutionPolicy Bypass -File "%~dp0build-release.ps1" %*
 echo.
-echo è„šæœ¬å·²ç»“æŸï¼ŒæŒ‰ä»»æ„é”®å…³é—­çª—å£ã€‚
+echo ½Å±¾ÒÑ½áÊø£¬°´ÈÎÒâ¼ü¹Ø±Õ´°¿Ú¡£
 pause >nul
