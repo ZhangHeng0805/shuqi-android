@@ -705,12 +705,15 @@ fun ReportScreen(
                                 Text("¥${money2(b.total)}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                                 Text(
                                     when {
+                                        // 实收比合计多，说明这单的金额记歪了，直接标出来
+                                        b.credit <= 0.001 && b.over > 0.001 ->
+                                            "多收 ¥${money2(b.over)}"
                                         b.credit <= 0.001 -> "已现结"
                                         b.settled -> "已收清"
                                         else -> "还欠 ¥${money2(b.remain)}"
                                     },
                                     fontSize = 10.5.sp,
-                                    color = if (b.credit > 0.001 && !b.settled) Warn else Ok
+                                    color = if ((b.credit > 0.001 && !b.settled) || b.over > 0.001) Warn else Ok
                                 )
                                 // 钱清了瓶没还，单独标一行
                                 if (b.dueQty > 0) {

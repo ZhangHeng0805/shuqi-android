@@ -496,12 +496,15 @@ fun CustomerDetailScreen(
                                     Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     Text(
                                         when {
+                                            // 实收比合计多，这单金额记歪了，标出来免得对不上账
+                                            b.credit <= 0.001 && b.over > 0.001 ->
+                                                "多收 ¥${money2(b.over)}"
                                             b.credit <= 0.001 -> "已现结"
                                             b.settled -> "已收清"
                                             else -> "还欠 ¥${money2(b.remain)}"
                                         },
                                         fontSize = 11.sp,
-                                        color = if (b.credit > 0.001 && !b.settled) Warn else Ok
+                                        color = if ((b.credit > 0.001 && !b.settled) || b.over > 0.001) Warn else Ok
                                     )
                                     // 钱结清了不等于瓶回来了：这单卖出去的空瓶还没收回时单独标一行，
                                     // 不然客户详情上面写着欠瓶、下面每单都「已现结」，看着自相矛盾

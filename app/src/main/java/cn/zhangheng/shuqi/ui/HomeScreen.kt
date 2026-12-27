@@ -459,6 +459,11 @@ fun HomeScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("¥${money2(b.total)}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 when {
+                                    b.credit <= 0.001 && b.over > 0.001 -> Text(
+                                        "多收 ¥${money2(b.over)}",
+                                        fontSize = 11.sp,
+                                        color = Warn
+                                    )
                                     b.credit <= 0.001 -> Text("已现结", fontSize = 11.sp, color = Ok)
                                     b.settled -> Text("已收清", fontSize = 11.sp, color = Ok)
                                     else -> Text(
@@ -885,6 +890,12 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
             Column(horizontalAlignment = Alignment.End) {
                 Text("¥${money2(b.total)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 when {
+                    // 实收比合计多：这单金额记歪了，比「现结」更要看得见
+                    b.credit <= 0.001 && b.over > 0.001 -> Text(
+                        "多收 ¥${money2(b.over)}",
+                        fontSize = 10.5.sp,
+                        color = Warn
+                    )
                     b.credit <= 0.001 -> Text("现结", fontSize = 10.5.sp, color = Ok)
                     // 开单时挂账、后来在收款里收掉的，别只写「已结清」：
                     // 用户记得这张是挂账单，看到"结清"会以为记错了

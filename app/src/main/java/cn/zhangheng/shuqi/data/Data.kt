@@ -104,6 +104,9 @@ data class BillRow(
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
 
+    /** 实收比合计还多的那部分：改价改低了实收没跟着改，单子上要能看出来 */
+    val over: Double get() = (paid - total).coerceAtLeast(0.0)
+
     /** 这单还欠几只空瓶没还（押/卖断的那几只不算欠） */
     val dueQty: Int get() = (qty - loose - retQty).coerceAtLeast(0)
 
