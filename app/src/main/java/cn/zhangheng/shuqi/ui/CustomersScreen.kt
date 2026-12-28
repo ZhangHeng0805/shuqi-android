@@ -83,8 +83,10 @@ fun CustomersScreen(
     var delCustomer by remember { mutableStateOf<Long?>(null) }
 
     // 未结算的钉在最前面，其余按首字母分段
-    val openDebt = remember(list) { list.filter { it.debt > 0.001 || it.bottles != 0 } }
-    val settled = remember(list) { list.filter { !(it.debt > 0.001 || it.bottles != 0) } }
+    // 预售单（钱先收了、气还没送）也算未结算：回头要补送的那几户得能在最上面找到
+    val isOpen = { c: CustomerBrief -> c.debt > 0.001 || c.bottles != 0 || c.pendingCnt > 0 }
+    val openDebt = remember(list) { list.filter(isOpen) }
+    val settled = remember(list) { list.filter { !isOpen(it) } }
 
     Column(Modifier.fillMaxSize()) {
         AppBar(
@@ -158,6 +160,9 @@ fun CustomersScreen(
                                 // 只欠瓶没欠钱的户也算未结算，标题里得把瓶数交代清楚，不然看不出在提醒什么
                                 val bottles = openDebt.sumOf { it.bottles }
                                 if (bottles != 0) append(" · 欠瓶 $bottles 只")
+                                // 预售单也一样：这些户不欠钱不欠瓶，但还有气没送，得交代清楚
+                                val pending = openDebt.sumOf { it.pendingCnt }
+                                if (pending > 0) append(" · 待送气 $pending 单")
                             }
                         )
                     }
@@ -442,6 +447,16 @@ private fun CustomerRow(
                     }
                     if (c.bottles != 0) {
                         Text("欠瓶 ${c.bottles} 只", fontSize = 11.sp, color = Violet, style = TNUM)
+                    }
+                    // 预售单：钱已经收了但气还没送，既不欠钱也不欠瓶，单独标一行免得被漏掉
+                    if (c.pendingCnt > 0) {
+                        Text(
+                            "待送气 ${c.pendingCnt} 单 ¥${money2(c.pendingAmt)}",
+                            fontSize = 11.sp,
+                            color = Blue,
+                            fontWeight = FontWeight.Bold,
+                            style = TNUM
+                        )
                     }
                 }
             }

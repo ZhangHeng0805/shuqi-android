@@ -41,7 +41,10 @@ data class CustomerBrief(
     val bottles: Int,
     /** 最近一次开单时间；还没开过单是 0。列表里没欠款时用来顶替「不欠款」那行字 */
     val lastAt: Long = 0L,
-    val note: String = ""
+    val note: String = "",
+    /** 还没送气的预售单：单数和已收的钱。这类客户也算「未结算」，方便回头找到要补送的那几单 */
+    val pendingCnt: Int = 0,
+    val pendingAmt: Double = 0.0
 )
 
 data class CustomerDetail(
@@ -51,7 +54,10 @@ data class CustomerDetail(
     val phones: List<PhoneItem>,
     val addrs: List<AddrItem>,
     val debt: Double,
-    val bottles: Int
+    val bottles: Int,
+    /** 还没送气的预售单：单数与已收金额 */
+    val pendingCnt: Int = 0,
+    val pendingAmt: Double = 0.0
 )
 
 data class BillLine(val typeId: Long, val qty: Int, val price: Double) {

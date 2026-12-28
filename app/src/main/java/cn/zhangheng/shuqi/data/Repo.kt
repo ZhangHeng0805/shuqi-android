@@ -588,21 +588,24 @@ object Repo {
                        WHERE b4.customer_id=c.id AND b4.delivered=1)
                   - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles,
               COALESCE((SELECT MAX(ts) FROM bill b3 WHERE b3.customer_id=c.id),0) AS last_at,
-              c.note AS note
+              c.note AS note,
+              COALESCE((SELECT COUNT(*) FROM bill b5 WHERE b5.customer_id=c.id AND b5.delivered=0),0) AS pending_cnt,
+              COALESCE((SELECT SUM(total) FROM bill b6 WHERE b6.customer_id=c.id AND b6.delivered=0),0) AS pending_amt
             FROM customer c
             LEFT JOIN cust_balance cb ON cb.customer_id=c.id
             WHERE ?='%%' OR c.name LIKE ? OR c.note LIKE ?
               OR EXISTS(SELECT 1 FROM customer_phone p WHERE p.customer_id=c.id AND p.phone LIKE ?)
               OR EXISTS(SELECT 1 FROM customer_addr a WHERE a.customer_id=c.id AND a.addr LIKE ?)
-            ORDER BY CASE WHEN debt>0.001 THEN 0 WHEN bottles>0 THEN 1 ELSE 2 END,
-                     debt DESC, bottles DESC, c.id DESC
+            ORDER BY CASE WHEN debt>0.001 THEN 0 WHEN pending_cnt>0 THEN 1 WHEN bottles>0 THEN 2 ELSE 3 END,
+                     debt DESC, pending_cnt DESC, bottles DESC, c.id DESC
         """.trimIndent()
         val out = mutableListOf<CustomerBrief>()
         r().rawQuery(sql, arrayOf(k, k, k, k, k)).use { c ->
             while (c.moveToNext()) {
                 out += CustomerBrief(
                     c.lng("id"), c.str("name"), c.str("phone"),
-                    c.dbl("debt"), c.int("bottles"), c.lng("last_at"), c.str("note")
+                    c.dbl("debt"), c.int("bottles"), c.lng("last_at"), c.str("note"),
+                    c.int("pending_cnt"), c.dbl("pending_amt")
                 )
             }
         }
@@ -881,7 +884,18 @@ object Repo {
                     - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=?) AS q""",
             arrayOf(id.toString(), id.toString(), id.toString())
         ).use { c -> if (c.moveToFirst()) c.int("q") else 0 }
-        return CustomerDetail(id, name, note, phones, addrs, debt, bottles)
+        var pendCnt = 0
+        var pendAmt = 0.0
+        r().rawQuery(
+            "SELECT COUNT(*),COALESCE(SUM(total),0) FROM bill WHERE customer_id=? AND delivered=0",
+            arrayOf(id.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                pendCnt = c.getInt(0)
+                pendAmt = c.getDouble(1)
+            }
+        }
+        return CustomerDetail(id, name, note, phones, addrs, debt, bottles, pendCnt, pendAmt)
     }
 
     fun saveCustomer(

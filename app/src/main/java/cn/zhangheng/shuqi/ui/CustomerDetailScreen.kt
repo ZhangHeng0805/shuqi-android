@@ -310,6 +310,18 @@ fun CustomerDetailScreen(
                                 color = Warn
                             )
                         }
+                    } else if (c.pendingCnt > 0) {
+                        // 钱和瓶都不欠，但还有预售单没送气：不标出来这户看着就像全清了
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("钱已结清", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
+                            Text(" · ", fontSize = 14.sp, color = Sub)
+                            Text(
+                                "还有 ${c.pendingCnt} 单气没送",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Blue
+                            )
+                        }
                     } else {
                         Text("钱和瓶都结清了", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ok)
                     }
@@ -431,22 +443,24 @@ fun CustomerDetailScreen(
             if (detTab == "开单") {
                 // 换筛选、换日期都从头看，不要顺着上一类的"更多"位置续
                 LaunchedEffect(detPaid, detDate) { billLimit = 40 }
-                // 钱和瓶都算清才算「已结清」，跟报表「开单」标签里的口径一致
+                // 钱和瓶都算清才算「已结清」，跟报表「开单」标签里的口径一致；
+                // 预售单（钱收了、气没送）这单还没落地，归在「未结清」里一起看，免得默认筛选下找不到
+                val openBill = { b: BillRow -> !b.allSettled || !b.delivered }
                 val paidIn = when (detPaid) {
-                    "未结清" -> billsIn.filter { !it.allSettled }
-                    "已结清" -> billsIn.filter { it.allSettled }
+                    "未结清" -> billsIn.filter { openBill(it) }
+                    "已结清" -> billsIn.filter { !openBill(it) }
                     else -> billsIn
                 }
                 if (billsIn.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         FilterChip("全部 ${billsIn.size}", -1, detPaid == "全部") { detPaid = "全部" }
                         FilterChip(
-                            "未结清 ${billsIn.count { !it.allSettled }}",
+                            "未结清 ${billsIn.count { openBill(it) }}",
                             -1,
                             detPaid == "未结清"
                         ) { detPaid = "未结清" }
                         FilterChip(
-                            "已结清 ${billsIn.count { it.allSettled }}",
+                            "已结清 ${billsIn.count { !openBill(it) }}",
                             -1,
                             detPaid == "已结清"
                         ) { detPaid = "已结清" }

@@ -89,7 +89,11 @@ fun CustomerEditScreen(
     LaunchedEffect(Unit) {
         if (customerId == null && prefillName.isBlank()) {
             kotlinx.coroutines.delay(260)
-            runCatching { nameFocus.requestFocus() }
+            // 页面刚组合时焦点器可能还没挂上，requestFocus 会抛，失败就算了
+            try {
+                nameFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+            }
         }
     }
 

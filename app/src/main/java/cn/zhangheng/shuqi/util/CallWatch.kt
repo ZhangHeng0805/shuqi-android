@@ -123,6 +123,9 @@ object CallWatch {
                 if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
                 val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
                 if (state != TelephonyManager.EXTRA_STATE_RINGING) return
+                // EXTRA_INCOMING_NUMBER 从 API 33 起标了 deprecated，但来电广播里它照样是唯一能拿到号码的字段，
+                // Android 14/15 实测还在这，所以照用；字面量兜住个别 ROM 老字段名
+                @Suppress("DEPRECATION")
                 val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
                     ?: intent.getStringExtra("incoming_number") ?: return
                 onRinging(app, number)

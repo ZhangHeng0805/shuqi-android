@@ -208,8 +208,9 @@ fun ReportScreen(
     val fillList = fillsAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val adjList = adjAll.filter { it.ts >= dateStart && it.ts < dateEnd }
     val shown = when (billFilter) {
-        "未结清" -> dateList.filter { !it.allSettled }
-        "已结清" -> dateList.filter { it.allSettled }
+        // 预售单（钱收了、气没送）还没走完流程，跟详情页一样归在「未结清」这一档
+        "未结清" -> dateList.filter { !it.allSettled || !it.delivered }
+        "已结清" -> dateList.filter { it.allSettled && it.delivered }
         else -> dateList
     }
     val shownSum = shown.sumOf { it.total }
@@ -633,12 +634,12 @@ fun ReportScreen(
                 FilterChip("全部", dateList.size, billFilter == "全部") { billFilter = "全部" }
                 FilterChip(
                     "未结清",
-                    dateList.count { !it.allSettled },
+                    dateList.count { !it.allSettled || !it.delivered },
                     billFilter == "未结清"
                 ) { billFilter = "未结清" }
                 FilterChip(
                     "已结清",
-                    dateList.count { it.allSettled },
+                    dateList.count { it.allSettled && it.delivered },
                     billFilter == "已结清"
                 ) { billFilter = "已结清" }
             }
