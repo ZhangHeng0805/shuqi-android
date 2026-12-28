@@ -255,9 +255,11 @@ fun CustomerDetailScreen(
                                     .clickable {
                                         val title = c.name + (if (a.addr.isBlank()) "" else " " + a.addr)
                                         // 装了高德/百度就走它们；一个都没装就用 App 内置地图画路线
-                                        val opened = Loc.showOnMap(ctx, a.lat!!, a.lng!!, title)
+                                        val lat = a.lat ?: 0.0
+                                        val lng = a.lng ?: 0.0
+                                        val opened = Loc.showOnMap(ctx, lat, lng, title)
                                         if (!opened) {
-                                            onNav(Route.Nav(a.lat!!, a.lng!!, title))
+                                            onNav(Route.Nav(lat, lng, title))
                                         }
                                     }
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
@@ -458,9 +460,12 @@ fun CustomerDetailScreen(
                 } else if (paidIn.isEmpty()) {
                     Hint("这段时间没有${detPaid}的单子。")
                 } else {
-                    val mix = remember(paidIn) { Repo.billQtyMix(paidIn.map { it.id }) }
+                    val mix = remember(paidIn) {
+                        Repo.billQtyMix(paidIn.filter { it.delivered }.map { it.id })
+                    }
                     Text(
-                        "共 ${paidIn.size} 单　${paidIn.sumOf { it.qty }} 只" +
+                        // 只数只算已送气的单：预售单的气还在店里，免得和上面的「总用气」对不上
+                        "共 ${paidIn.size} 单　${paidIn.sumOf { if (it.delivered) it.qty else 0 }} 只" +
                             (if (mix.isNotBlank()) "（$mix）" else "") +
                             "　合计 ¥${money2(paidIn.sumOf { it.total })}" +
                             "　未结 ¥${money2(paidIn.sumOf { it.remain })}" +
@@ -476,6 +481,10 @@ fun CustomerDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(dateTime(b.ts), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    if (!b.delivered) {
+                                        // 预售单：钱收了、气还没送，点进去关掉开关就算确认出库
+                                        Text("未送气 · 钱先收", fontSize = 10.5.sp, color = Warn)
+                                    }
                                     Text(b.summary.ifBlank { "—" }, fontSize = 11.5.sp, color = Sub)
                                     if (b.extra > 0.001) {
                                         // 把当时写的名目带出来（装管阀 ¥20.00 · 上楼费 ¥10.00），别只写个"这类"

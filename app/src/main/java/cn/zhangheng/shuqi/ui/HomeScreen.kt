@@ -94,6 +94,10 @@ fun HomeScreen(    onNav: (Route) -> Unit,
     val rep = remember(DataRev.v, statDay) {
         Repo.report(statDay, statDay + 86400000L)
     }
+    // 这天记的预售单（钱收了、气还没送）：卖气不算它，但要让人看见钱去哪了
+    val prepaidDay = remember(DataRev.v, statDay) { Repo.prepaidOn(statDay) }
+    val prepaidCnt = prepaidDay.first
+    val prepaidSum = prepaidDay.second
 
     // 来电识别开关：只监听来电号码，不读通话内容；
     // 开/关都记在偏好里，重启后按上次的状态接着来
@@ -296,6 +300,16 @@ fun HomeScreen(    onNav: (Route) -> Unit,
                     color = Sub,
                     lineHeight = 16.sp
                 )
+                // 预售单只收了钱、气还没送：钱进了抽屉但不算卖气，这里单独说一句
+                if (prepaidCnt > 0) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "另有 $prepaidCnt 单预售 ¥${money2(prepaidSum)} 已收款，气还没送，不计卖气",
+                        fontSize = 10.sp,
+                        color = Warn,
+                        lineHeight = 14.sp
+                    )
+                }
                 if (!isToday) {
                     Spacer(Modifier.height(3.dp))
                     // 卖气/结余/充气都是那一天的，库存和欠款余额没有历史快照，只能是现在的数
@@ -473,7 +487,7 @@ fun HomeScreen(    onNav: (Route) -> Unit,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "${dayTime(b.ts)}　${b.summary}" +
+                                        "${dayTime(b.ts)}　${if (b.delivered) "" else "未送气 · "}${b.summary}" +
                                             if (b.extra > 0.001) {
                                                 "　另收 ¥${money2(b.extra)}" +
                                                     if (b.extraText.isNotBlank()) "（${b.extraText}）" else ""
@@ -877,9 +891,12 @@ private fun SumCell(label: String, value: String, tint: Color, modifier: Modifie
 
 @Composable
 private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {    // 应收 = 这天开单的总额；未结 = 这些单现在还欠着的钱；实收按「应收 − 未结」算，
-    // 这样三栏一定对得上，也把「开单时挂账、后来在收款里补收」的单算进去
+    // 这样三栏一定对得上，也把「开单时挂账、后来在收款里补收」的单算进去。
+    // 预售单（钱收了、气还没送）不算卖气，单独在下面点一下，别让它把三栏搅乱
+    val sold = d.bills.filter { it.delivered }
+    val pre = d.bills.filter { !it.delivered }
     val sum = rep.saleTotal
-    val open = d.bills.filter { !it.settled }.sumOf { it.remain }
+    val open = sold.filter { !it.settled }.sumOf { it.remain }
     val got = (sum - open).coerceAtLeast(0.0)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SumCell("应收", "¥${money2(sum)}", InkDark, Modifier.weight(1f))
@@ -891,18 +908,26 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
     Spacer(Modifier.height(8.dp))
     Text(
         (if (isToday) "今天" else "这天") +
-            " ${d.bills.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。",
+            " ${sold.size} 单（只算已送气的），按单把总额加起来；额外收费、押瓶押金都算在里面。",
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
     )
+    if (pre.isNotEmpty()) {
+        Text(
+            "另有 ${pre.size} 单预售 ¥${money2(pre.sumOf { it.total })} 只收了钱、气还没送，不计卖气。",
+            fontSize = 10.5.sp,
+            color = Warn,
+            lineHeight = 15.sp
+        )
+    }
     Text(
         "「现结」是开单当场付的；「已收清」是开单时挂账、后来在收款里收掉的，下面会带上后收的金额。",
         fontSize = 10.5.sp,
         color = Sub,
         lineHeight = 15.sp
     )
-    d.bills.take(60).forEach { b ->
+    sold.take(60).forEach { b ->
         Spacer(Modifier.height(7.dp))
         Divider()
         Spacer(Modifier.height(7.dp))
@@ -910,10 +935,10 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
             Column(Modifier.weight(1f)) {
                 Text(b.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "${timeOnly(b.ts)}　${b.summary}" +
+                    "${timeOnly(b.ts)}　${if (b.delivered) "" else "未送气 · "}${b.summary}" +
                         if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else "",
                     fontSize = 10.5.sp,
-                    color = Sub,
+                    color = if (b.delivered) Sub else Warn,
                     lineHeight = 15.sp
                 )
             }

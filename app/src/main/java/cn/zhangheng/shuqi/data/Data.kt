@@ -99,7 +99,9 @@ data class BillRow(
     /** 额外收费的明细，形如「装管阀 ¥20.00 · 上楼费 ¥10.00」，没有就是空 */
     val extraText: String = "",
     /** 这单的钱是哪天收清的：挂单收款或冲总欠款里最后一笔的时间，0 表示还没收 */
-    val repaidAt: Long = 0L
+    val repaidAt: Long = 0L,
+    /** 气是不是已经送出去了。预售单（钱先收、气还没送）为 false */
+    val delivered: Boolean = true
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
@@ -107,8 +109,8 @@ data class BillRow(
     /** 实收比合计还多的那部分：改价改低了实收没跟着改，单子上要能看出来 */
     val over: Double get() = (paid - total).coerceAtLeast(0.0)
 
-    /** 这单还欠几只空瓶没还（押/卖断的那几只不算欠） */
-    val dueQty: Int get() = (qty - loose - retQty).coerceAtLeast(0)
+    /** 这单还欠几只空瓶没还（押/卖断的那几只不算欠；预售单还没送货，一只都不欠） */
+    val dueQty: Int get() = if (!delivered) 0 else (qty - loose - retQty).coerceAtLeast(0)
 
     /** 钱和瓶都清了才算真结清 */
     val allSettled: Boolean get() = settled && dueQty == 0
@@ -162,7 +164,9 @@ data class BillDetail(
     /** 另收的那几笔（装管阀之类），没有就是空表 */
     val extras: List<BillExtra> = emptyList(),
     /** 这一单押出去 / 卖断的瓶，没有就是空表 */
-    val bottles: List<BillBottle> = emptyList()
+    val bottles: List<BillBottle> = emptyList(),
+    /** 气是不是已经送出去了。预售单（钱先收、气还没送）为 false：不扣库存、不算欠瓶 */
+    val delivered: Boolean = true
 )
 
 data class StockLine(
@@ -404,7 +408,7 @@ data class CallLogStat(val total: Int, val known: Int, val today: Int) {
     val unknown: Int get() = (total - known).coerceAtLeast(0)
 }
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 13) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 14) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -505,7 +509,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 13) {
                 wechat REAL NOT NULL DEFAULT 0,
                 alipay REAL NOT NULL DEFAULT 0,
                 credit REAL NOT NULL DEFAULT 0,
-                note TEXT NOT NULL DEFAULT '')"""
+                note TEXT NOT NULL DEFAULT '',
+                delivered INTEGER NOT NULL DEFAULT 1)"""
         )
         db.execSQL(
             """CREATE TABLE bill_item(
@@ -674,6 +679,11 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 13) {
         if (oldVersion < 13) {
             db.execSQL(CALL_LOG_SQL)
             createIndexes(db)
+        }
+        // v14：预售开单。客户先把气钱付了、气还没送、瓶也没收，
+        // 这种单只记收款，不扣满瓶库存、不算客户欠瓶，等确认送气才出库
+        if (oldVersion < 14) {
+            addColumnIfMissing(db, "bill", "delivered", "INTEGER NOT NULL DEFAULT 1")
         }
     }
 

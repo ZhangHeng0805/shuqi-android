@@ -687,6 +687,10 @@ fun ReportScreen(
                                     color = Sub,
                                     lineHeight = 16.sp
                                 )
+                                if (!b.delivered) {
+                                    // 预售单：只收了钱，满瓶还没出库，点进去关掉开关就确认送气
+                                    Text("未送气 · 钱先收", fontSize = 10.5.sp, color = Warn)
+                                }
                                 if (b.extra > 0.001) {
                                     // 额外收费单独一行，把当时写的名目带出来，别只写"这类"
                                     Text(

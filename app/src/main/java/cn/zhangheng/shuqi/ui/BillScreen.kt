@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -109,6 +110,9 @@ fun BillScreen(
     var wechat by remember { mutableStateOf(dg(old?.wechat ?: 0.0)) }
     var alipay by remember { mutableStateOf(dg(old?.alipay ?: 0.0)) }
     var note by remember { mutableStateOf(old?.note ?: "") }
+    // 预售：客户先把气钱付了，气还没送、瓶也没收。这种单只记「收了多少钱」，
+    // 满瓶库存不扣、客户欠瓶不算；真送气那天回来把这开关关掉，保存即确认出库
+    var prepaid by remember { mutableStateOf(old?.let { !it.delivered } ?: false) }
 
     // 额外收费：装管阀、上楼费这类，名称自己写，一单可以挂好几条
     val extras = remember {
@@ -147,7 +151,11 @@ fun BillScreen(
         if (isEdit) emptyList() else Repo.bills(customerId, 30, todayStart())
     }
     var askDup by remember { mutableStateOf(false) }
-    val dirty = sig() != origSig
+    var askDeliver by remember { mutableStateOf(false) }
+    val origDelivered = remember { old?.delivered ?: true }
+    // 预售单改成「已送气」时问一句：一确认，这些瓶就从店里出库了
+    val confirmDeliver = isEdit && !origDelivered && !prepaid
+    val dirty = sig() != origSig || prepaid == origDelivered
     val requestExit: () -> Unit = { if (dirty) askExit = true else onBack() }
     BackHandler { requestExit() }
 
@@ -169,16 +177,19 @@ fun BillScreen(
             if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null
         }
         if (lines.isEmpty() && ex.isEmpty() && btl.isEmpty()) return@save
+        // 预售单不带空瓶：气没送、瓶也没收，收了也不能算进店里
+        val rets = if (prepaid) emptyMap() else ret.filter { it.value > 0 }
         if (isEdit && billId != null) {
             Repo.updateBill(
                 billId, lines,
                 cash.toDoubleOrNull() ?: 0.0,
                 wechat.toDoubleOrNull() ?: 0.0,
                 alipay.toDoubleOrNull() ?: 0.0,
-                ret.filter { it.value > 0 },
+                rets,
                 note.trim(),
                 ex,
-                btl
+                btl,
+                delivered = !prepaid
             )
         } else {
             Repo.saveBill(
@@ -186,10 +197,11 @@ fun BillScreen(
                 cash.toDoubleOrNull() ?: 0.0,
                 wechat.toDoubleOrNull() ?: 0.0,
                 alipay.toDoubleOrNull() ?: 0.0,
-                ret.filter { it.value > 0 },
+                rets,
                 note.trim(),
                 ex,
-                btl
+                btl,
+                delivered = !prepaid
             )
         }
         onSaved()
@@ -205,6 +217,7 @@ fun BillScreen(
     val requestSave: () -> Unit = {
         when {
             moneyDrift -> askMoney = true
+            confirmDeliver -> askDeliver = true
             dupToday -> askDup = true
             else -> doSave()
         }
@@ -226,6 +239,35 @@ fun BillScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 预售开关：钱先收、气后送的单子不能扣库存和欠瓶，开关直接放最上面
+            CardBox {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (prepaid) "预售单 · 钱先收，气还没送" else "当场送气 · 按这一单出库",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (prepaid) Warn else Sub
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (prepaid) {
+                                if (isEdit && !origDelivered) {
+                                    "这单还没确认送气：满瓶库存没扣、也没算客户欠瓶。送气那天把开关关掉保存，就算确认出库"
+                                } else {
+                                    "只记这单收了多少钱：满瓶库存不扣、客户欠瓶不算；送气那天回来把开关关掉就出库"
+                                }
+                            } else {
+                                "满瓶库存按这一单扣，客户欠瓶按这一单算"
+                            },
+                            fontSize = 11.sp,
+                            color = Sub
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(checked = prepaid, onCheckedChange = { prepaid = it })
+                }
+            }
             // 表单顶部就先亮出来，别等点了保存才知道今天已经开过单
             if (dupToday) {
                 val lastB = todayBills.first()
@@ -286,15 +328,18 @@ fun BillScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("收回空瓶", fontSize = 12.sp, color = Ink2)
                                 Text(
-                                    "欠瓶记录 $have 只",
+                                    if (prepaid) "预售单先不记收瓶，送气那天再填" else "欠瓶记录 $have 只",
                                     fontSize = 10.5.sp,
-                                    color = if (have > 0) Violet else Sub
+                                    color = if (prepaid) Sub else if (have > 0) Violet else Sub
                                 )
                             }
-                            NumField(value = ret[t.id] ?: 0) { ret[t.id] = it }
+                            // 预售单气还没送、瓶也不会当场收，这里锁住，免得白记一笔空瓶回来
+                            NumField(value = if (prepaid) 0 else ret[t.id] ?: 0) {
+                                if (!prepaid) ret[t.id] = it
+                            }
                         }
-                        val back = ret[t.id] ?: 0
-                        if (have > 0 && back != have) {
+                        val back = if (prepaid) 0 else ret[t.id] ?: 0
+                        if (!prepaid && have > 0 && back != have) {
                             Spacer(Modifier.height(6.dp))
                             SmallChip("欠 $have 只全收回") { ret[t.id] = have }
                         }
@@ -581,6 +626,39 @@ fun BillScreen(
             },
             dismissButton = {
                 TextButton(onClick = { askMoney = false }) { Text("回去改实收") }
+            }
+        )
+    }
+
+    // 预售单确认送气：一保存库存就出库、客户才算欠瓶，先问清是不是真送了
+    if (askDeliver) {
+        val outQty = types.sumOf { t -> (qty[t.id] ?: 0) + (depQty[t.id] ?: 0) }
+        val turnQty = ret.filter { it.value > 0 }.values.sum()
+        AlertDialog(
+            onDismissRequest = { askDeliver = false },
+            title = { Text("确认这批气已经送了？", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "这单原来是预售（只收了钱），确认后满瓶库存扣 $outQty 只" +
+                            if (turnQty > 0) "，收回空瓶 $turnQty 只" else "",
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        "客户欠瓶也会跟着算上；要是还没送，就先别关这个开关。",
+                        fontSize = 12.sp,
+                        color = Sub
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDeliver = false
+                    doSave()
+                }) { Text("已经送了") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDeliver = false }) { Text("还没送") }
             }
         )
     }

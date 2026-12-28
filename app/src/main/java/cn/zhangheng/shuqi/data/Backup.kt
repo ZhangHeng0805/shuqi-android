@@ -232,7 +232,7 @@ object Backup {
         if (scope.contains(BILLS)) {
             val arr = JSONArray()
             db.rawQuery(
-                """SELECT b.id,b.ts,b.total,b.cash,b.wechat,b.alipay,b.credit,b.note,c.name
+                """SELECT b.id,b.ts,b.total,b.cash,b.wechat,b.alipay,b.credit,b.note,c.name,b.delivered
                    FROM bill b JOIN customer c ON c.id=b.customer_id ORDER BY b.ts, b.id""",
                 null
             ).use { c ->
@@ -247,6 +247,8 @@ object Backup {
                         .put("alipay", c.getDouble(5))
                         .put("credit", c.getDouble(6))
                         .put("note", c.getString(7))
+                        // 预售单（气还没送）同步过去也要留着这个状态，否则对面库存会扣错
+                        .put("delivered", c.getInt(9) != 0)
                     val items = JSONArray()
                     db.rawQuery(
                         """SELECT t.name,i.qty,i.unit_price FROM bill_item i
@@ -1101,6 +1103,8 @@ object Backup {
                             put("alipay", o.optDouble("alipay", 0.0))
                             put("credit", o.optDouble("credit", 0.0))
                             put("note", o.optString("note"))
+                            // 对面还没送气的预售单，导进来也别当成已经出库了
+                            put("delivered", if (o.optBoolean("delivered", true)) 1 else 0)
                         }
                         val billId = db.insert("bill", null, billCv)
                         if (billId <= 0) {
