@@ -25,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -214,8 +215,14 @@ fun BillScreen(
     val moneyDrift = isEdit && (creditDrift || overDrift)
     // 新开单：这个客户今天已经记过单，先问一句「是不是重复开单」，确认了才落库
     val dupToday = !isEdit && todayBills.isNotEmpty()
+    // 一瓶没填就点保存：以前是静默什么都不发生，看着像没反应，改成直接说明白
+    val hasContent = types.any { (qty[it.id] ?: 0) + (depQty[it.id] ?: 0) > 0 } ||
+        extras.any { (it.second.toDoubleOrNull() ?: 0.0) > 0 }
+    var noLine by remember { mutableStateOf(false) }
+    LaunchedEffect(hasContent) { if (hasContent) noLine = false }
     val requestSave: () -> Unit = {
         when {
+            !hasContent -> noLine = true
             moneyDrift -> askMoney = true
             confirmDeliver -> askDeliver = true
             dupToday -> askDup = true
@@ -539,6 +546,10 @@ fun BillScreen(
                 )
             }
             Spacer(Modifier.height(2.dp))
+            if (noLine) {
+                Hint("这一单还没填瓶数：先把送出去的瓶数写上，再点保存。")
+                Spacer(Modifier.height(6.dp))
+            }
             // 保存 / 取消跟着表单走，滚到最后才出现，不再浮在底部挡内容
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
