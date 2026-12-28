@@ -304,7 +304,7 @@ fun HomeScreen(    onNav: (Route) -> Unit,
                 if (prepaidCnt > 0) {
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "另有 $prepaidCnt 单预售 ¥${money2(prepaidSum)} 已收款，气还没送，不计卖气",
+                        "另有 $prepaidCnt 单预售 ¥${money2(prepaidSum)} 已收款（这笔钱已算进上面的结余），气还没送，不计卖气",
                         fontSize = 10.sp,
                         color = Warn,
                         lineHeight = 14.sp
@@ -923,7 +923,7 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
     if (pre.isNotEmpty()) {
         Text(
             "另有 ${pre.size} 单预售 ¥${money2(pre.sumOf { it.total })} 这天只收了钱、气还没送，" +
-                "不计卖气（送气那天再算进去）。",
+                "不计卖气（送气那天再算进去）；钱已经算在这天的结余里。",
             fontSize = 10.5.sp,
             color = Warn,
             lineHeight = 15.sp
@@ -1010,6 +1010,14 @@ private fun CashSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {
         fontSize = 10.5.sp,
         color = Sub,
         lineHeight = 15.sp
+    )
+    // 预售单最容易被误会成「没算钱」：钱在开单那天就进了抽屉，送气那天只多卖气、不再收一次
+    Text(
+        "预售单（钱先收、气后送）收的钱记在开单这天的「开单现收」里；真送气那天只加卖气，不会再重复收一次钱。",
+        fontSize = 10.5.sp,
+        color = Sub,
+        lineHeight = 15.sp,
+        modifier = Modifier.padding(top = 4.dp)
     )
 
     // ① 收进来的：卖气现收、收回的旧账、押瓶卖瓶各一块
