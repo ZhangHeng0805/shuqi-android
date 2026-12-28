@@ -232,7 +232,8 @@ object Backup {
         if (scope.contains(BILLS)) {
             val arr = JSONArray()
             db.rawQuery(
-                """SELECT b.id,b.ts,b.total,b.cash,b.wechat,b.alipay,b.credit,b.note,c.name,b.delivered
+                """SELECT b.id,b.ts,b.total,b.cash,b.wechat,b.alipay,b.credit,b.note,c.name,b.delivered,
+                          b.delivered_at
                    FROM bill b JOIN customer c ON c.id=b.customer_id ORDER BY b.ts, b.id""",
                 null
             ).use { c ->
@@ -249,6 +250,8 @@ object Backup {
                         .put("note", c.getString(7))
                         // 预售单（气还没送）同步过去也要留着这个状态，否则对面库存会扣错
                         .put("delivered", c.getInt(9) != 0)
+                        // 送气时间也带过去：卖气、库存按送气日算，缺了这列对面统计会错一天
+                        .put("deliveredAt", if (c.isNull(10)) 0L else c.getLong(10))
                     val items = JSONArray()
                     db.rawQuery(
                         """SELECT t.name,i.qty,i.unit_price FROM bill_item i
@@ -1105,6 +1108,13 @@ object Backup {
                             put("note", o.optString("note"))
                             // 对面还没送气的预售单，导进来也别当成已经出库了
                             put("delivered", if (o.optBoolean("delivered", true)) 1 else 0)
+                            // 送气时间：新款备份带着；老备份没有这列，按「开单即送气」补成 ts
+                            val dat = o.optLong("deliveredAt", 0L)
+                            if (o.optBoolean("delivered", true)) {
+                                put("delivered_at", if (dat > 0L) dat else ts)
+                            } else {
+                                putNull("delivered_at")
+                            }
                         }
                         val billId = db.insert("bill", null, billCv)
                         if (billId <= 0) {

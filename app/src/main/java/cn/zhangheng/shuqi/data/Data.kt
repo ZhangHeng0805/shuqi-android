@@ -107,7 +107,9 @@ data class BillRow(
     /** 这单的钱是哪天收清的：挂单收款或冲总欠款里最后一笔的时间，0 表示还没收 */
     val repaidAt: Long = 0L,
     /** 气是不是已经送出去了。预售单（钱先收、气还没送）为 false */
-    val delivered: Boolean = true
+    val delivered: Boolean = true,
+    /** 真正送气的时间；0 表示还没送。跟 ts（收款日）不是一天时，卖气和库存算在这一天 */
+    val deliveredAt: Long = 0L
 ) {
     val remain: Double get() = (credit - repaid).coerceAtLeast(0.0)
     val settled: Boolean get() = remain <= 0.001
@@ -172,7 +174,9 @@ data class BillDetail(
     /** 这一单押出去 / 卖断的瓶，没有就是空表 */
     val bottles: List<BillBottle> = emptyList(),
     /** 气是不是已经送出去了。预售单（钱先收、气还没送）为 false：不扣库存、不算欠瓶 */
-    val delivered: Boolean = true
+    val delivered: Boolean = true,
+    /** 真正送气的时间；0 表示还没送 */
+    val deliveredAt: Long = 0L
 )
 
 data class StockLine(
@@ -414,7 +418,7 @@ data class CallLogStat(val total: Int, val known: Int, val today: Int) {
     val unknown: Int get() = (total - known).coerceAtLeast(0)
 }
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 14) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 16) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -516,7 +520,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 14) {
                 alipay REAL NOT NULL DEFAULT 0,
                 credit REAL NOT NULL DEFAULT 0,
                 note TEXT NOT NULL DEFAULT '',
-                delivered INTEGER NOT NULL DEFAULT 1)"""
+                delivered INTEGER NOT NULL DEFAULT 1,
+                delivered_at INTEGER)"""
         )
         db.execSQL(
             """CREATE TABLE bill_item(
@@ -690,6 +695,19 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 14) {
         // 这种单只记收款，不扣满瓶库存、不算客户欠瓶，等确认送气才出库
         if (oldVersion < 14) {
             addColumnIfMissing(db, "bill", "delivered", "INTEGER NOT NULL DEFAULT 1")
+        }
+        // v15：预售单真正送气那天单独记一笔 delivered_at。
+        // 卖气、库存、欠瓶、结存按送气日算，钱还留在开单日（收款日）。
+        // 老单都是「开单即送气」，直接拿开单时间补齐，历史统计一分不变。
+        if (oldVersion < 15) {
+            addColumnIfMissing(db, "bill", "delivered_at", "INTEGER")
+            db.execSQL("UPDATE bill SET delivered_at=ts WHERE delivered=1 AND delivered_at IS NULL")
+            Repo.rebuildStatsOn(db)
+        }
+        // v16：v15 那次重算把「卖气/只数」按送气日筛时，日期参数按字符串绑、
+        // 表达式没有列亲和性，导致历史各天被算成 0。这里整份重算一次补回来
+        if (oldVersion < 16) {
+            Repo.rebuildStatsOn(db)
         }
     }
 

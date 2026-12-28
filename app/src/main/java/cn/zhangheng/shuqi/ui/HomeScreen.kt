@@ -797,6 +797,8 @@ private fun SmallKV(
 /** 首页金额点开后的来源数据：卖气看单、结余看收款笔、未结看欠款客户、充气看气站记录 */
 private data class MoneySource(
     val bills: List<BillRow> = emptyList(),
+    /** 卖气明细里额外列一笔：这天收钱、但还没送气的预售单（按收款日算，跟上面按送气日查的主列表分开） */
+    val prepaid: List<BillRow> = emptyList(),
     val repays: List<RepayFlow> = emptyList(),
     val debtors: List<CustomerBrief> = emptyList(),
     val fills: List<FillRow> = emptyList(),
@@ -821,7 +823,10 @@ private fun MoneySourceDialog(
             3 -> MoneySource(debtors = Repo.customers("").filter { it.debt > 0.001 })
             4, 5, 6 -> MoneySource(fills = Repo.fills(200, start, dayEnd))
             else -> MoneySource(
-                bills = Repo.bills(null, 300, start, dayEnd),
+                // 卖气看的是「这天送出去几只」，所以按送气日查；结余那档要的是钱，按收款日查
+                bills = Repo.bills(null, 300, start, dayEnd, byDelivery = kind == 1),
+                prepaid = if (kind == 1) Repo.bills(null, 100, start, dayEnd)
+                    .filter { !it.delivered } else emptyList(),
                 repays = Repo.repaysBetween(start, dayEnd),
                 // 结余要扣开销和付气站的钱，明细一起带出来，省得点开再等一次
                 fills = Repo.fills(200, start, dayEnd),
@@ -890,11 +895,12 @@ private fun SumCell(label: String, value: String, tint: Color, modifier: Modifie
 }
 
 @Composable
-private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {    // 应收 = 这天开单的总额；未结 = 这些单现在还欠着的钱；实收按「应收 − 未结」算，
+private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {    // 应收 = 这天送出去的气合计（按送气日算，预售单隔天补送的算在送气那天）；
+    // 未结 = 这些单现在还欠着的钱；实收按「应收 − 未结」算，
     // 这样三栏一定对得上，也把「开单时挂账、后来在收款里补收」的单算进去。
-    // 预售单（钱收了、气还没送）不算卖气，单独在下面点一下，别让它把三栏搅乱
+    // 预售单（这天收了钱、气还没送）不算卖气，单独在下面点一下，别让它把三栏搅乱
     val sold = d.bills.filter { it.delivered }
-    val pre = d.bills.filter { !it.delivered }
+    val pre = d.prepaid.ifEmpty { d.bills.filter { !it.delivered } }
     val sum = rep.saleTotal
     val open = sold.filter { !it.settled }.sumOf { it.remain }
     val got = (sum - open).coerceAtLeast(0.0)
@@ -908,14 +914,16 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
     Spacer(Modifier.height(8.dp))
     Text(
         (if (isToday) "今天" else "这天") +
-            " ${sold.size} 单（只算已送气的），按单把总额加起来；额外收费、押瓶押金都算在里面。",
+            " 送气 ${sold.size} 单，按单把总额加起来；额外收费、押瓶押金都算在里面。" +
+            "隔天才补送的预售单算在送气那天。",
         fontSize = 11.sp,
         color = Sub,
         lineHeight = 16.sp
     )
     if (pre.isNotEmpty()) {
         Text(
-            "另有 ${pre.size} 单预售 ¥${money2(pre.sumOf { it.total })} 只收了钱、气还没送，不计卖气。",
+            "另有 ${pre.size} 单预售 ¥${money2(pre.sumOf { it.total })} 这天只收了钱、气还没送，" +
+                "不计卖气（送气那天再算进去）。",
             fontSize = 10.5.sp,
             color = Warn,
             lineHeight = 15.sp
@@ -935,7 +943,9 @@ private fun SaleSourceBody(d: MoneySource, rep: DayReport, isToday: Boolean) {  
             Column(Modifier.weight(1f)) {
                 Text(b.customerName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "${timeOnly(b.ts)}　${if (b.delivered) "" else "未送气 · "}${b.summary}" +
+                    // 隔天补送的预售单，时间写送气那一刻的钟点，再看日期才不会以为记错天
+                    "${timeOnly(if (b.deliveredAt > 0) b.deliveredAt else b.ts)}　" +
+                        "${if (b.delivered) "" else "未送气 · "}${b.summary}" +
                         if (b.extra > 0.001) "　另收 ¥${money2(b.extra)}" else "",
                     fontSize = 10.5.sp,
                     color = if (b.delivered) Sub else Warn,

@@ -498,6 +498,13 @@ fun CustomerDetailScreen(
                                     if (!b.delivered) {
                                         // 预售单：钱收了、气还没送，点进去关掉开关就算确认出库
                                         Text("未送气 · 钱先收", fontSize = 10.5.sp, color = Warn)
+                                    } else if (b.deliveredAt > 0 && !sameDay(b.deliveredAt, b.ts)) {
+                                        // 隔天送气：这单的卖气和库存算在送气那天，标出来免得对着日期发懵
+                                        Text(
+                                            "${mdText(b.deliveredAt)} 送气 · 卖气算那天",
+                                            fontSize = 10.5.sp,
+                                            color = Blue
+                                        )
                                     }
                                     Text(b.summary.ifBlank { "—" }, fontSize = 11.5.sp, color = Sub)
                                     if (b.extra > 0.001) {

@@ -280,11 +280,12 @@ object Repo {
             return lastDay
         }
 
-        // 卖出：满瓶少了、欠瓶多了（预售单的气还没出库，不计）
+        // 卖出：满瓶少了、欠瓶多了（预售单的气还没出库，不计；日期按送气那天算）
         r().rawQuery(
-            """SELECT bi.type_id, b.ts, SUM(bi.qty) FROM bill_item bi JOIN bill b ON b.id=bi.bill_id
+            """SELECT bi.type_id, COALESCE(b.delivered_at,b.ts), SUM(bi.qty)
+               FROM bill_item bi JOIN bill b ON b.id=bi.bill_id
                WHERE b.delivered=1
-               GROUP BY b.ts, bi.type_id ORDER BY b.ts, bi.type_id""",
+               GROUP BY 2, bi.type_id ORDER BY 2, bi.type_id""",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -296,9 +297,10 @@ object Repo {
         }
         // 押/卖断的那几只：满瓶已经算在上面那笔卖气里了，这里只把欠瓶减回去
         r().rawQuery(
-            """SELECT bb.type_id, b.ts, SUM(bb.qty) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
+            """SELECT bb.type_id, COALESCE(b.delivered_at,b.ts), SUM(bb.qty)
+               FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
                WHERE b.delivered=1
-               GROUP BY b.ts, bb.type_id ORDER BY b.ts, bb.type_id""",
+               GROUP BY 2, bb.type_id ORDER BY 2, bb.type_id""",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -985,8 +987,9 @@ object Repo {
                 put("alipay", alipay)
                 put("credit", credit)
                 put("note", note)
-                // 预售单：钱先收、气没送，库存和欠瓶先不动
+                // 预售单：钱先收、气没送，库存和欠瓶先不动；当场送气的就记送气时间=开单时间
                 put("delivered", if (delivered) 1 else 0)
+                if (delivered) put("delivered_at", now) else putNull("delivered_at")
             }
             val billId = db.insert("bill", null, billCv)
             lines.filter { it.qty > 0 }.forEach { line ->
@@ -1052,7 +1055,7 @@ object Repo {
         val db = r()
         var head: BillDetail? = null
         db.rawQuery(
-            "SELECT customer_id,ts,note,cash,wechat,alipay,delivered FROM bill WHERE id=?",
+            "SELECT customer_id,ts,note,cash,wechat,alipay,delivered,delivered_at FROM bill WHERE id=?",
             arrayOf(id.toString())
         ).use { c ->
             if (c.moveToFirst()) {
@@ -1060,7 +1063,9 @@ object Repo {
                     id, c.lng("customer_id"), c.lng("ts"), c.str("note"),
                     c.dbl("cash"), c.dbl("wechat"), c.dbl("alipay"),
                     emptyList(), emptyMap(),
-                    delivered = c.int("delivered") != 0
+                    delivered = c.int("delivered") != 0,
+                    deliveredAt = if (c.isNull(c.getColumnIndexOrThrow("delivered_at"))) 0L
+                    else c.lng("delivered_at")
                 )
             }
         }
@@ -1141,6 +1146,10 @@ object Repo {
         val db = w()
         db.beginTransaction()
         try {
+            val now = System.currentTimeMillis()
+            // 送气时间：本来就是已送气的单保留原来的；预售单这次确认送气了，就记成「现在」
+            val oldAt = old.deliveredAt
+            var newAt = oldAt
             val cv = ContentValues().apply {
                 put("total", total)
                 put("cash", cash)
@@ -1149,7 +1158,16 @@ object Repo {
                 put("credit", credit)
                 put("note", note)
                 // 改单时顺手确认「已送气」也走这里：从预售转成正常单，库存才开始扣
-                if (delivered != null) put("delivered", if (delivered) 1 else 0)
+                if (delivered != null) {
+                    put("delivered", if (delivered) 1 else 0)
+                    if (delivered) {
+                        newAt = if (oldAt > 0) oldAt else now
+                        put("delivered_at", newAt)
+                    } else {
+                        newAt = 0L
+                        putNull("delivered_at")
+                    }
+                }
             }
             db.update("bill", cv, "id=?", arrayOf(id.toString()))
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
@@ -1172,12 +1190,16 @@ object Repo {
                     put("customer_id", old.customerId)
                     put("type_id", typeId)
                     put("qty", qty)
-                    put("ts", old.ts)
+                    // 收瓶发生在送气那一刻：预售单补送气时，空瓶算在送气那天
+                    put("ts", if (newAt > 0) newAt else old.ts)
                     put("bill_id", id)
                 }
                 db.insert("empty_return", null, retCv)
             }
+            // 收款日、旧送气日、新送气日都要重算：预售转正常等于把货从「没算」挪到某一天
             rebuildDay(db, old.ts)
+            if (oldAt > 0) rebuildDay(db, oldAt)
+            if (newAt > 0) rebuildDay(db, newAt)
             rebuildCustomer(db, old.customerId)
             db.setTransactionSuccessful()
         } finally {
@@ -1193,10 +1215,12 @@ object Repo {
             // 删之前把客户和日期记下来，删完才知道该重算哪一行汇总
             var cid = 0L
             var ts = 0L
-            db.rawQuery("SELECT customer_id,ts FROM bill WHERE id=?", arrayOf(id.toString())).use { c ->
+            var at = 0L
+            db.rawQuery("SELECT customer_id,ts,delivered_at FROM bill WHERE id=?", arrayOf(id.toString())).use { c ->
                 if (c.moveToFirst()) {
                     cid = c.getLong(0)
                     ts = c.getLong(1)
+                    at = if (c.isNull(2)) 0L else c.getLong(2)
                 }
             }
             db.delete("bill_item", "bill_id=?", arrayOf(id.toString()))
@@ -1212,6 +1236,7 @@ object Repo {
             db.delete("bill", "id=?", arrayOf(id.toString()))
             if (cid > 0L) {
                 rebuildDay(db, ts)
+                if (at > 0L) rebuildDay(db, at)
                 rebuildCustomer(db, cid)
             }
             db.setTransactionSuccessful()
@@ -1278,16 +1303,24 @@ object Repo {
         }
     }
 
+    /**
+     * 开单列表。默认按收款日（[BillRow.ts]）筛；
+     * [byDelivery] = true 时改按送气日筛（预售单隔天送气时，「那天卖了什么」要按送气日看），
+     * 并且只取已经送气的单——没出库的气不属于任何一天的卖气。
+     */
     fun bills(
         customerId: Long?,
         limit: Int = 30,
         from: Long = 0L,
-        to: Long = Long.MAX_VALUE
+        to: Long = Long.MAX_VALUE,
+        byDelivery: Boolean = false
     ): List<BillRow> {
+        val timeCol = if (byDelivery) "COALESCE(b.delivered_at,b.ts)" else "b.ts"
         val conds = mutableListOf<String>()
         if (customerId != null) conds += "b.customer_id=$customerId"
-        if (from > 0L) conds += "b.ts>=$from"
-        if (to != Long.MAX_VALUE) conds += "b.ts<$to"
+        if (byDelivery) conds += "b.delivered=1"
+        if (from > 0L) conds += "$timeCol>=$from"
+        if (to != Long.MAX_VALUE) conds += "$timeCol<$to"
         val where = if (conds.isEmpty()) "" else "WHERE " + conds.joinToString(" AND ")
         val sql = """
             SELECT b.id,b.customer_id,c.name,b.ts,b.total,
@@ -1306,10 +1339,10 @@ object Repo {
               COALESCE((SELECT GROUP_CONCAT(bb.kind||' '||t2.name||' '||bb.qty||' 只',' ')
                  FROM bill_bottle bb JOIN bottle_type t2 ON t2.id=bb.type_id
                  WHERE bb.bill_id=b.id),'') AS bbs,
-              b.delivered
+              b.delivered,b.delivered_at
             FROM bill b JOIN customer c ON c.id=b.customer_id
             $where
-            ORDER BY b.ts DESC LIMIT $limit
+            ORDER BY $timeCol DESC LIMIT $limit
         """.trimIndent()
         val out = mutableListOf<BillRow>()
         r().rawQuery(sql, null).use { c ->
@@ -1319,7 +1352,8 @@ object Repo {
                     c.dbl("total"), c.dbl("paid"), c.dbl("credit"), c.str("s"),
                     c.dbl("repaid"), c.int("qty"), c.int("ret"), c.str("bnote"),
                     c.dbl("examt"), c.str("bbs"), c.int("loose"), c.str("exs"),
-                    c.lng("rts"), c.int("delivered") != 0
+                    c.lng("rts"), c.int("delivered") != 0,
+                    if (c.isNull(c.getColumnIndexOrThrow("delivered_at"))) 0L else c.lng("delivered_at")
                 )
             }
         }
@@ -1973,13 +2007,15 @@ object Repo {
 
         // 卖出去的分瓶种数量，例如「大瓶 15 · 小瓶 4」。
         // 这张按瓶种拆的数没有进汇总表（进的话每加一个瓶种都要多维护一列），
-        // 但它只在有单的那几天有数据，走 idx_bill_ts 只扫这段时间的单
+        // 但它只在有单的那几天有数据，走 idx_bill_ts 只扫这段时间的单。
+        // 日期按送气日：跟上面从 daily_stat 取的 sold_qty 同一口径，别一个按开单日一个按送气日
         val soldMixParts = mutableListOf<String>()
         r().rawQuery(
             """SELECT COALESCE(t.name,'已删瓶种') AS n,SUM(i.qty) AS q
                FROM bill_item i JOIN bill b ON b.id=i.bill_id
                LEFT JOIN bottle_type t ON t.id=i.type_id
-               WHERE b.ts>=? AND b.ts<? AND b.delivered=1
+               WHERE COALESCE(b.delivered_at,b.ts)>=CAST(? AS INTEGER)
+                 AND COALESCE(b.delivered_at,b.ts)<CAST(? AS INTEGER) AND b.delivered=1
                GROUP BY i.type_id ORDER BY q DESC""",
             range
         ).use { c ->
@@ -2044,15 +2080,24 @@ object Repo {
             var total = 0.0
             var paid = 0.0
             var credit = 0.0
+            // 柱子上的是卖气（货），按送气日算，跟「今日统计」的卖气、库存扣减同一口径
             r().rawQuery(
-                "SELECT COALESCE(SUM(total),0),COALESCE(SUM(cash+wechat+alipay),0),COALESCE(SUM(credit),0)" +
+                "SELECT COALESCE(SUM(total),0) FROM bill" +
+                    " WHERE COALESCE(delivered_at,ts)>=CAST(? AS INTEGER)" +
+                    " AND COALESCE(delivered_at,ts)<CAST(? AS INTEGER) AND delivered=1",
+                arrayOf(s.toString(), e.toString())
+            ).use { cu ->
+                if (cu.moveToFirst()) total = cu.getDouble(0)
+            }
+            // 现收 / 赊账是钱，按收款日算
+            r().rawQuery(
+                "SELECT COALESCE(SUM(cash+wechat+alipay),0),COALESCE(SUM(credit),0)" +
                     " FROM bill WHERE ts>=? AND ts<?",
                 arrayOf(s.toString(), e.toString())
             ).use { cu ->
                 if (cu.moveToFirst()) {
-                    total = cu.getDouble(0)
-                    paid = cu.getDouble(1)
-                    credit = cu.getDouble(2)
+                    paid = cu.getDouble(0)
+                    credit = cu.getDouble(1)
                 }
             }
             var repay = 0.0
@@ -2061,14 +2106,15 @@ object Repo {
                 arrayOf(s.toString(), e.toString())
             ).use { cu -> if (cu.moveToFirst()) repay = cu.getDouble(0) }
 
-            // 当天卖了几个瓶、分别是什么瓶种（预售单还没出库，不算）
+            // 当天卖了几个瓶、分别是什么瓶种（预售单还没出库，不算；按送气日归天）
             var qty = 0
             val mixParts = mutableListOf<String>()
             r().rawQuery(
                 """SELECT COALESCE(t.name,'已删瓶种') AS n,SUM(i.qty) AS q
                    FROM bill_item i JOIN bill b ON b.id=i.bill_id
                    LEFT JOIN bottle_type t ON t.id=i.type_id
-                   WHERE b.ts>=? AND b.ts<? AND b.delivered=1
+                   WHERE COALESCE(b.delivered_at,b.ts)>=CAST(? AS INTEGER)
+                     AND COALESCE(b.delivered_at,b.ts)<CAST(? AS INTEGER) AND b.delivered=1
                    GROUP BY i.type_id ORDER BY q DESC""",
                 arrayOf(s.toString(), e.toString())
             ).use { cu ->
@@ -2232,15 +2278,21 @@ object Repo {
             put("alipay", c.getDouble(2))
             put("credit", c.getDouble(3))
         }
-        // 卖气只算已经送气的单：预售单的气还在店里，卖气金额、单数、只数都不该算进去
+        // 卖气只算已经送气的单，并落在「送气那天」：12月28日收钱预售、30日才送，
+        // 这 145 块 28 日已经进了抽屉（上面那笔），但 1 只气是 30 日才出的库。
+        // 注意 CAST：rawQuery 的具名参数是按字符串绑的，而 COALESCE(...) 这种表达式没有列亲和性，
+        // 不 CAST 的话整数和字符串比大小永远为假，整天都会被算成 0
         one("SELECT COUNT(*),COALESCE(SUM(total),0) FROM bill" +
-            " WHERE ts>=? AND ts<? AND delivered=1") { c ->
+            " WHERE COALESCE(delivered_at,ts)>=CAST(? AS INTEGER)" +
+            " AND COALESCE(delivered_at,ts)<CAST(? AS INTEGER) AND delivered=1") { c ->
             put("bill_cnt", c.getInt(0))
             put("sale", c.getDouble(1))
         }
-        // 卖出去的只数只算已送气的单：预售单的气还在店里，库存、欠瓶、结存都不能动
+        // 卖出去的只数同样按送气日算
         one("SELECT COALESCE(SUM(i.qty),0) FROM bill_item i JOIN bill bl ON bl.id=i.bill_id" +
-            " WHERE bl.ts>=? AND bl.ts<? AND bl.delivered=1") { c -> put("sold_qty", c.getInt(0)) }
+            " WHERE COALESCE(bl.delivered_at,bl.ts)>=CAST(? AS INTEGER)" +
+            " AND COALESCE(bl.delivered_at,bl.ts)<CAST(? AS INTEGER)" +
+            " AND bl.delivered=1") { c -> put("sold_qty", c.getInt(0)) }
         // 收款按方式拆开：和报表里「收回旧账」那一行的口径保持一致
         var repayAll = 0.0
         var rc = 0.0
@@ -2291,7 +2343,9 @@ object Repo {
         // 押/卖断的只数：已经并进 sold_qty（算卖气），这里单独记一份，
         // 结存倒推和「客户欠瓶」要把这几只扣掉
         one("SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id" +
-            " WHERE b.ts>=? AND b.ts<? AND b.delivered=1") { c -> put("loose_qty", c.getInt(0)) }
+            " WHERE COALESCE(b.delivered_at,b.ts)>=CAST(? AS INTEGER)" +
+            " AND COALESCE(b.delivered_at,b.ts)<CAST(? AS INTEGER)" +
+            " AND b.delivered=1") { c -> put("loose_qty", c.getInt(0)) }
         put("adj_full", adjFull)
         put("adj_empty", adjEmpty)
 
@@ -2336,6 +2390,7 @@ object Repo {
         val days = HashSet<Long>()
         db.rawQuery(
             """SELECT ts FROM bill UNION SELECT ts FROM fill
+               UNION SELECT delivered_at FROM bill WHERE delivered_at IS NOT NULL
                UNION SELECT ts FROM empty_return UNION SELECT ts FROM stock_adj
                UNION SELECT ts FROM repay""",
             null
@@ -2385,6 +2440,8 @@ object Repo {
             val dayReal = db.rawQuery(
                 """SELECT COUNT(*) FROM (
                      SELECT date(ts/1000,'unixepoch','localtime') d FROM bill
+                     UNION SELECT date(delivered_at/1000,'unixepoch','localtime') FROM bill
+                       WHERE delivered_at IS NOT NULL
                      UNION SELECT date(ts/1000,'unixepoch','localtime') FROM fill
                      UNION SELECT date(ts/1000,'unixepoch','localtime') FROM empty_return
                      UNION SELECT date(ts/1000,'unixepoch','localtime') FROM stock_adj

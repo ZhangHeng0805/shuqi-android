@@ -207,6 +207,18 @@ fun dayShort(ts: Long): String {
     }
 }
 
+/** 两个时间是不是同一天（本地时区）。开单日和送气日分开记时，用来判断要不要多标一行 */
+fun sameDay(a: Long, b: Long): Boolean {
+    fun dayStart(v: Long) = java.util.Calendar.getInstance().apply {
+        timeInMillis = v
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    return dayStart(a) == dayStart(b)
+}
+
 /** 日期检索里显示的「12/20」 */
 fun mdText(ts: Long?): String =
     if (ts == null) "未选" else SimpleDateFormat("M月d日", Locale.CHINA).format(Date(ts))

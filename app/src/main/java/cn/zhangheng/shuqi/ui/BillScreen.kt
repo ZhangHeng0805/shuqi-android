@@ -649,6 +649,14 @@ fun BillScreen(
                         fontSize = 12.sp,
                         color = Sub
                     )
+                    Spacer(Modifier.height(4.dp))
+                    // 钱和货不在同一天了，说清楚这单会落到哪一天，免得回去翻账找不到
+                    Text(
+                        "送气时间记成今天（${mdText(System.currentTimeMillis())}），" +
+                            "这只气算今天卖的；钱还是算开单那天收的。",
+                        fontSize = 12.sp,
+                        color = Blue
+                    )
                 }
             },
             confirmButton = {
