@@ -280,9 +280,10 @@ object Repo {
             return lastDay
         }
 
-        // 卖出：满瓶少了、欠瓶多了
+        // 卖出：满瓶少了、欠瓶多了（预售单的气还没出库，不计）
         r().rawQuery(
             """SELECT bi.type_id, b.ts, SUM(bi.qty) FROM bill_item bi JOIN bill b ON b.id=bi.bill_id
+               WHERE b.delivered=1
                GROUP BY b.ts, bi.type_id ORDER BY b.ts, bi.type_id""",
             null
         ).use { c ->
@@ -296,6 +297,7 @@ object Repo {
         // 押/卖断的那几只：满瓶已经算在上面那笔卖气里了，这里只把欠瓶减回去
         r().rawQuery(
             """SELECT bb.type_id, b.ts, SUM(bb.qty) FROM bill_bottle bb JOIN bill b ON b.id=bb.bill_id
+               WHERE b.delivered=1
                GROUP BY b.ts, bb.type_id ORDER BY b.ts, bb.type_id""",
             null
         ).use { c ->
@@ -581,9 +583,9 @@ object Repo {
                   - (SELECT COALESCE(SUM(amount),0) FROM repay WHERE customer_id=c.id)) AS debt,
               COALESCE(cb.bottles,
                 (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b ON b.id=i.bill_id
-                   WHERE b.customer_id=c.id)
+                   WHERE b.customer_id=c.id AND b.delivered=1)
                   - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b4 ON b4.id=bb.bill_id
-                       WHERE b4.customer_id=c.id)
+                       WHERE b4.customer_id=c.id AND b4.delivered=1)
                   - (SELECT COALESCE(SUM(qty),0) FROM empty_return WHERE customer_id=c.id)) AS bottles,
               COALESCE((SELECT MAX(ts) FROM bill b3 WHERE b3.customer_id=c.id),0) AS last_at,
               c.note AS note
@@ -805,9 +807,9 @@ object Repo {
               (SELECT COALESCE(SUM(credit),0) FROM bill b WHERE b.customer_id=c.id)
                 - (SELECT COALESCE(SUM(amount),0) FROM repay rp WHERE rp.customer_id=c.id) AS debt,
               (SELECT COALESCE(SUM(qty),0) FROM bill_item i JOIN bill b2 ON b2.id=i.bill_id
-                 WHERE b2.customer_id=c.id)
+                 WHERE b2.customer_id=c.id AND b2.delivered=1)
                 - (SELECT COALESCE(SUM(bb.qty),0) FROM bill_bottle bb JOIN bill b3 ON b3.id=bb.bill_id
-                     WHERE b3.customer_id=c.id)
+                     WHERE b3.customer_id=c.id AND b3.delivered=1)
                 - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.customer_id=c.id) AS bottles
             FROM customer c
             WHERE TRIM(c.name) = ? COLLATE NOCASE
@@ -1328,7 +1330,7 @@ object Repo {
                     - (SELECT COALESCE(SUM(qty),0) FROM bill_bottle bb WHERE bb.bill_id=b.id)
                     - (SELECT COALESCE(SUM(qty),0) FROM empty_return e WHERE e.bill_id=b.id) AS need
                 FROM bill b
-                ${if (to != Long.MAX_VALUE) "WHERE b.ts<$to" else ""}
+                WHERE b.delivered=1${if (to != Long.MAX_VALUE) " AND b.ts<$to" else ""}
                 ORDER BY b.ts
             """.trimIndent()
             r().rawQuery(qtySql, null).use { c ->
@@ -2045,14 +2047,14 @@ object Repo {
                 arrayOf(s.toString(), e.toString())
             ).use { cu -> if (cu.moveToFirst()) repay = cu.getDouble(0) }
 
-            // 当天卖了几个瓶、分别是什么瓶种
+            // 当天卖了几个瓶、分别是什么瓶种（预售单还没出库，不算）
             var qty = 0
             val mixParts = mutableListOf<String>()
             r().rawQuery(
                 """SELECT COALESCE(t.name,'已删瓶种') AS n,SUM(i.qty) AS q
                    FROM bill_item i JOIN bill b ON b.id=i.bill_id
                    LEFT JOIN bottle_type t ON t.id=i.type_id
-                   WHERE b.ts>=? AND b.ts<?
+                   WHERE b.ts>=? AND b.ts<? AND b.delivered=1
                    GROUP BY i.type_id ORDER BY q DESC""",
                 arrayOf(s.toString(), e.toString())
             ).use { cu ->
@@ -2083,11 +2085,11 @@ object Repo {
             SELECT c.id,c.name,COUNT(b.id) AS n,COALESCE(SUM(b.total),0) AS amt,
                    MIN(b.ts) AS f,MAX(b.ts) AS l,
               (SELECT COALESCE(SUM(i.qty),0) FROM bill_item i JOIN bill bb ON bb.id=i.bill_id
-                 WHERE bb.customer_id=c.id AND bb.ts>=?) AS q,
+                 WHERE bb.customer_id=c.id AND bb.ts>=? AND bb.delivered=1) AS q,
               (SELECT COALESCE(SUM(credit),0) FROM bill b2 WHERE b2.customer_id=c.id)
                 - (SELECT COALESCE(SUM(amount),0) FROM repay rp WHERE rp.customer_id=c.id) AS debt
             FROM bill b JOIN customer c ON c.id=b.customer_id
-            WHERE b.ts>=?
+            WHERE b.ts>=? AND b.delivered=1
             GROUP BY c.id
             ORDER BY n DESC, amt DESC
             LIMIT $limit
