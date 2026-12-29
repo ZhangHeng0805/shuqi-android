@@ -108,7 +108,8 @@ fun BillScreen(
     // 押瓶价 / 卖瓶价：默认取瓶种里设的价，这里只在手填过的时候才盖掉
     val depPrice = remember {
         mutableStateMapOf<Long, String>().apply {
-            old?.bottles?.forEach { if (it.unitPrice > 0) put(it.typeId, money2(it.unitPrice)) }
+            // 价框统一不带小数：整元的写成 145、120，看着干净也好改
+            old?.bottles?.forEach { if (it.unitPrice > 0) put(it.typeId, money(it.unitPrice)) }
         }
     }
     val stockFull = remember(DataRev.v) { Repo.stock().associate { it.type.id to it.full } }
@@ -124,7 +125,7 @@ fun BillScreen(
     // 额外收费：装管阀、上楼费这类，名称自己写，一单可以挂好几条
     val extras = remember {
         mutableStateListOf<Pair<String, String>>().apply {
-            old?.extras?.forEach { add(it.name to money2(it.amount)) }
+            old?.extras?.forEach { add(it.name to money(it.amount)) }
         }
     }
 
@@ -460,7 +461,7 @@ fun BillScreen(
                             )
                         }
                         OutlinedTextField(
-                            value = depPrice[t.id] ?: money2(unit0),
+                            value = depPrice[t.id] ?: money(unit0),
                             onValueChange = { s ->
                                 depPrice[t.id] = s.filter { c -> c.isDigit() || c == '.' }
                             },
@@ -514,6 +515,39 @@ fun BillScreen(
                                 Ink2, Color(0xFFF4F6FA)
                             )
                         }
+                    }
+                }
+            }
+
+            // 大小瓶区域下面直接给一个总计：改瓶数、改价的当下就知道这一单要收多少钱，
+            // 不用一直滚到底部去看合计
+            if (gasTotal > 0.001 || bottleTotal > 0.001 || extraTotal > 0.001) {
+                CardBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "这一单合计",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = InkDark
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                buildString {
+                                    append("气费 ¥${money2(gasTotal)}")
+                                    if (bottleTotal > 0.001) append(" + 押/卖瓶 ¥${money2(bottleTotal)}")
+                                    if (extraTotal > 0.001) append(" + 额外 ¥${money2(extraTotal)}")
+                                },
+                                fontSize = 10.5.sp,
+                                color = Sub
+                            )
+                        }
+                        Text(
+                            "¥${money2(total)}",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Blue
+                        )
                     }
                 }
             }
