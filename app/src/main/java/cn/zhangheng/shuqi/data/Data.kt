@@ -10,7 +10,11 @@ data class BottleType(
     val weight: Double,
     val sellPrice: Double,
     val fillPrice: Double,
-    val active: Boolean = true
+    val active: Boolean = true,
+    /** 押瓶价：客户押一只满瓶要付的钱，退瓶时退给他 */
+    val depositPrice: Double = 0.0,
+    /** 卖瓶价：这只瓶卖断给客户（不用退瓶）收的钱 */
+    val outPrice: Double = 0.0
 )
 
 data class PhoneItem(val id: Long, val phone: String, val label: String)
@@ -69,10 +73,18 @@ data class BillExtra(val name: String, val amount: Double)
 
 /**
  * 开单时顺手押出去 / 卖断的瓶。
- * 这两种都算卖气（气钱按瓶价算进这一单，进今日卖气），只是瓶子不用还，
- * 所以单独记一笔「这一单里不算客户欠瓶的只数」，钱（押金、瓶款）写在额外收费里。
+ * 这两种都算卖气（气钱按气价算进这一单，进今日卖气），只是瓶子不用还，
+ * 所以单独记一笔「这一单里不算客户欠瓶的只数」。
+ * unitPrice 是押瓶价 / 卖瓶价（开单时从瓶种带过来，成交价跟着单子存死），
+ * 这部分钱也进这一单的合计，跟气钱一起收。
  */
-data class BillBottle(val typeId: Long, val kind: String, val qty: Int) {
+data class BillBottle(
+    val typeId: Long,
+    val kind: String,
+    val qty: Int,
+    val unitPrice: Double = 0.0
+) {
+    val amount: Double get() = qty * unitPrice
     companion object {
         const val DEPOSIT = "押瓶"
         const val SOLD = "卖瓶"
@@ -418,7 +430,7 @@ data class CallLogStat(val total: Int, val known: Int, val today: Int) {
     val unknown: Int get() = (total - known).coerceAtLeast(0)
 }
 
-class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 16) {
+class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 17) {
 
     init {
         // 读写分开排队：报表/详情页要一口气查好几张表，写入（保存开单、同步导入）时
@@ -482,7 +494,9 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 16) {
                 sell_price REAL NOT NULL DEFAULT 0,
                 fill_price REAL NOT NULL DEFAULT 0,
                 sort INTEGER NOT NULL DEFAULT 0,
-                active INTEGER NOT NULL DEFAULT 1)"""
+                active INTEGER NOT NULL DEFAULT 1,
+                deposit_price REAL NOT NULL DEFAULT 0,
+                out_price REAL NOT NULL DEFAULT 0)"""
         )
         db.execSQL(
             """CREATE TABLE customer(
@@ -709,6 +723,13 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 16) {
         if (oldVersion < 16) {
             Repo.rebuildStatsOn(db)
         }
+        // v17：瓶种加「押瓶价 / 卖瓶价」，开单押卖瓶时直接带出价格，不用再手写进额外收费。
+        // 成交价跟着单子存（bill_bottle.unit_price），以后改瓶种价不会改旧单
+        if (oldVersion < 17) {
+            addColumnIfMissing(db, "bottle_type", "deposit_price", "REAL NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "bottle_type", "out_price", "REAL NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "bill_bottle", "unit_price", "REAL NOT NULL DEFAULT 0")
+        }
     }
 
     /** 加列前先看一眼，已经有了就跳过：老库从上上个版本一路升上来时不会撞重名列 */
@@ -842,7 +863,8 @@ class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "gas.db", null, 16) {
                 bill_id INTEGER NOT NULL,
                 type_id INTEGER NOT NULL,
                 kind TEXT NOT NULL DEFAULT '押瓶',
-                qty INTEGER NOT NULL DEFAULT 0)"""
+                qty INTEGER NOT NULL DEFAULT 0,
+                unit_price REAL NOT NULL DEFAULT 0)"""
 
         /**
          * 来电记录：每通来电留一行，认出客户就带上客户 id 和当时的欠款/欠瓶快照。

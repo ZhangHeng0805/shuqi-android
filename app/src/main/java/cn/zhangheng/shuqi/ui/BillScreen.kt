@@ -105,6 +105,12 @@ fun BillScreen(
             old?.bottles?.forEach { put(it.typeId, it.kind) }
         }
     }
+    // 押瓶价 / 卖瓶价：默认取瓶种里设的价，这里只在手填过的时候才盖掉
+    val depPrice = remember {
+        mutableStateMapOf<Long, String>().apply {
+            old?.bottles?.forEach { if (it.unitPrice > 0) put(it.typeId, money2(it.unitPrice)) }
+        }
+    }
     val stockFull = remember(DataRev.v) { Repo.stock().associate { it.type.id to it.full } }
 
     var cash by remember { mutableStateOf(dg(old?.cash ?: 0.0)) }
@@ -124,24 +130,39 @@ fun BillScreen(
 
     fun p(t: BottleType): Double = price[t.id]?.toDoubleOrNull() ?: t.sellPrice
 
-    // 押/卖断的瓶把气也卖了，气钱按单价一起算进这一单
+    // 押瓶价 / 卖瓶价：瓶种上设的那个价，开单时按只数自动算，不用再手写进额外收费
+    fun depKindOf(t: BottleType) = depKind[t.id] ?: BillBottle.DEPOSIT
+    fun typeDepPrice(t: BottleType): Double =
+        if (depKindOf(t) == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
+    fun dp(t: BottleType): Double {
+        val s = depPrice[t.id]
+        if (!s.isNullOrBlank()) return s.toDoubleOrNull() ?: 0.0
+        return typeDepPrice(t)
+    }
+
+    // 押/卖断的瓶把气也卖了，气钱按单价一起算进这一单；
+    // 押金 / 瓶款按瓶种价另算一笔，也进这一单的合计
     val gasTotal = types.sumOf { t ->
         ((qty[t.id] ?: 0) + (depQty[t.id] ?: 0)) * p(t)
     }
+    val bottleTotal = types.sumOf { t -> (depQty[t.id] ?: 0) * dp(t) }
     val extraTotal = extras.sumOf { it.second.toDoubleOrNull() ?: 0.0 }
-    val total = gasTotal + extraTotal
+    val total = gasTotal + extraTotal + bottleTotal
     val paid = (cash.toDoubleOrNull() ?: 0.0) + (wechat.toDoubleOrNull() ?: 0.0) +
         (alipay.toDoubleOrNull() ?: 0.0)
     val credit = (total - paid).coerceAtLeast(0.0)
     // 收的钱比合计还多：改价改低了、实收没跟着改就会出现这种「多收」
     val over = (paid - total).coerceAtLeast(0.0)
 
-    fun sig() = billSig(types, qty, price, ret, cash, wechat, alipay, note, extras, depQty, depKind)
+    fun sig() = billSig(
+        types, qty, price, ret, cash, wechat, alipay, note, extras, depQty, depKind, depPrice
+    )
     val origSig = remember { sig() }
     var askExit by remember { mutableStateOf(false) }
     // 改单时的原单金额：拿它比对，判断这次改动有没有让「合计」和「实收」错开
     val origTotal = remember {
-        (old?.lines?.sumOf { it.amount } ?: 0.0) + (old?.extras?.sumOf { it.amount } ?: 0.0)
+        (old?.lines?.sumOf { it.amount } ?: 0.0) + (old?.extras?.sumOf { it.amount } ?: 0.0) +
+            (old?.bottles?.sumOf { it.amount } ?: 0.0)
     }
     val origPaid = remember { (old?.cash ?: 0.0) + (old?.wechat ?: 0.0) + (old?.alipay ?: 0.0) }
     val origCredit = remember { (origTotal - origPaid).coerceAtLeast(0.0) }
@@ -172,10 +193,10 @@ fun BillScreen(
             .map { (n, a) -> BillExtra(n.trim().ifBlank { "额外收费" }, a.toDoubleOrNull() ?: 0.0) }
             .filter { it.amount > 0 }
         // 押出去 / 卖断的瓶：qty 里已经含了它们的只数和气钱，
-        // 这里只标一下「其中这几只不用还瓶」，押金/瓶款还写在额外收费里
+        // 这里再标一下「其中这几只不用还瓶」，押金 / 瓶款按瓶种价带上，一起进合计
         val btl = types.mapNotNull { t ->
             val n = depQty[t.id] ?: 0
-            if (n > 0) BillBottle(t.id, depKind[t.id] ?: BillBottle.DEPOSIT, n) else null
+            if (n > 0) BillBottle(t.id, depKindOf(t), n, dp(t)) else null
         }
         if (lines.isEmpty() && ex.isEmpty() && btl.isEmpty()) return@save
         // 预售单不带空瓶：气没送、瓶也没收，收了也不能算进店里
@@ -360,8 +381,8 @@ fun BillScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "小计 ¥${money2((q + dep0) * p(t))}" +
-                                if (dep0 > 0) "（含${depKind[t.id] ?: BillBottle.DEPOSIT} $dep0 只的气钱）" else "",
+                            "小计 ¥${money2(q * p(t))}" +
+                                if (dep0 > 0) "（气钱，${depKindOf(t)} $dep0 只的气钱也算在这里）" else "",
                             fontSize = 12.sp,
                             color = Blue,
                             textAlign = TextAlign.End,
@@ -369,7 +390,7 @@ fun BillScreen(
                         )
                     }
                     // 押 / 卖瓶：客户把满瓶带走（气已经卖了，气钱算进这一单），
-                    // 只是这几只不用还——不记客户欠瓶；押金 / 瓶款写在下面的「额外收费」里
+                    // 只是这几只不用还——不记客户欠瓶；押金 / 瓶款按瓶种里设的价自动算进合计
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -380,50 +401,86 @@ fun BillScreen(
                                 color = Sub
                             )
                         }
+                        NumField(value = dep0) { depQty[t.id] = it }
+                    }
+                    if (dep0 > 0) {
+                        val kind0 = depKindOf(t)
+                        val full0 = stockFull[t.id] ?: 0
+                        val unit0 = dp(t)
+                        Spacer(Modifier.height(6.dp))
+                        // 押或者卖断：两种价不一样，标签上直接把瓶种里的价写出来
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(BillBottle.DEPOSIT, BillBottle.SOLD).forEach { k ->
-                                val on = (depKind[t.id] ?: BillBottle.DEPOSIT) == k
+                                val on = kind0 == k
+                                val up = if (k == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
                                 Text(
-                                    k,
+                                    if (up > 0) "$k ¥${money2(up)}/只" else "$k 未设价",
                                     fontSize = 11.sp,
                                     color = if (on) Color.White else Blue,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(if (on) Blue else BlueSoft)
-                                        .clickable { depKind[t.id] = k }
+                                        .clickable {
+                                            depKind[t.id] = k
+                                            // 换押/卖，价格跟着瓶种重新带一遍，别留着上一种的价
+                                            depPrice.remove(t.id)
+                                        }
                                         .padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        NumField(value = dep0) { depQty[t.id] = it }
-                    }
-                    if (dep0 > 0) {
-                        val kind0 = depKind[t.id] ?: BillBottle.DEPOSIT
-                        val full0 = stockFull[t.id] ?: 0
                         Spacer(Modifier.height(6.dp))
-                        if (dep0 > full0) {
-                            Hint(
+                        // 单价：默认是瓶种里设的押瓶价 / 卖瓶价，临时改价可以在这里改
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${if (kind0 == BillBottle.DEPOSIT) "押瓶价" else "卖瓶价"}",
+                                fontSize = 11.sp,
+                                color = Ink2,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "${dep0} 只 × ¥${money2(unit0)} = ",
+                                fontSize = 11.sp,
+                                color = Sub
+                            )
+                            OutlinedTextField(
+                                value = depPrice[t.id] ?: money2(unit0),
+                                onValueChange = { s ->
+                                    depPrice[t.id] = s.filter { c -> c.isDigit() || c == '.' }
+                                },
+                                keyboardOptions = kMoney,
+                                singleLine = true,
+                                prefix = { Text("¥", fontSize = 13.sp) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.width(104.dp),
+                                colors = fieldColors()
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"} " +
+                                "¥${money2(dep0 * unit0)} 已算进合计（不含气钱）",
+                            fontSize = 12.sp,
+                            color = Blue,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        when {
+                            unit0 <= 0 -> Hint(
+                                "这个瓶种还没设${if (kind0 == BillBottle.DEPOSIT) "押瓶价" else "卖瓶价"}，" +
+                                    "先在上面填个价，或者去「气瓶种类」里设好，以后开单就不用再填。",
+                                Warn, WarnSoft
+                            )
+                            dep0 > full0 -> Hint(
                                 "店里只剩 $full0 只满瓶，这次记 $dep0 只会记成负数，先核对一下数量。",
                                 Warn, WarnSoft
                             )
-                        } else {
-                            Hint(
-                                "这次${kind0} $dep0 只：满瓶 $full0 → ${full0 - dep0}，气钱按 " +
-                                    "¥${money2(p(t))}/只 算进这一单，不记客户欠瓶；" +
-                                    "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"}写下面「额外收费」里。",
+                            else -> Hint(
+                                "这次${kind0} $dep0 只：满瓶 $full0 → ${full0 - dep0}；气钱按 " +
+                                    "¥${money2(p(t))}/只、${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"}按 " +
+                                    "¥${money2(unit0)}/只 算进这一单，不记客户欠瓶。",
                                 Ink2, Color(0xFFF4F6FA)
-                            )
-                        }
-                        if (q == 0) {
-                            // 只押/卖瓶、没另外卖气时，小计也得让人看见
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "小计 ¥${money2(dep0 * p(t))}",
-                                fontSize = 12.sp,
-                                color = Blue,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -435,8 +492,8 @@ fun BillScreen(
                 SectionTitle("额外收费", "＋加一项") { extras.add("" to "") }
                 if (extras.isEmpty()) {
                     Hint(
-                        "押瓶的押金、卖断的瓶钱，还有装管阀、上楼费这类另收的钱，都记在这里，" +
-                            "和气费一起算进这一单。不收就不管它。",
+                        "气费之外另收的钱：装管阀、上楼费、换配件这类，和气费一起算进这一单。" +
+                            "押瓶的押金、卖断的瓶钱已经按瓶种价自动算，不用再记在这。不收就不管它。",
                         Ink2,
                         Color(0xFFF4F6FA)
                     )
@@ -488,10 +545,14 @@ fun BillScreen(
                     KV("已收", "¥${money2(paid)}", Ok)
                     KV("挂账", "¥${money2(credit)}", if (credit > 0) Warn else InkDark)
                 }
-                if (extraTotal > 0.001) {
+                if (extraTotal > 0.001 || bottleTotal > 0.001) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "气费 ¥${money2(gasTotal)} + 额外 ¥${money2(extraTotal)}",
+                        buildString {
+                            append("气费 ¥${money2(gasTotal)}")
+                            if (bottleTotal > 0.001) append(" + 押/卖瓶 ¥${money2(bottleTotal)}")
+                            if (extraTotal > 0.001) append(" + 额外 ¥${money2(extraTotal)}")
+                        },
                         fontSize = 10.5.sp,
                         color = Sub
                     )
@@ -737,14 +798,15 @@ private fun billSig(
     note: String,
     extras: List<Pair<String, String>>,
     deposits: Map<Long, Int>,
-    depositKinds: Map<Long, String>
+    depositKinds: Map<Long, String>,
+    depositPrices: Map<Long, String> = emptyMap()
 ): String {
     val body = types.joinToString(";") { t ->
         "${t.id}:${qty[t.id] ?: 0}:${price[t.id] ?: ""}:${ret[t.id] ?: 0}"
     }
     val ex = extras.joinToString(";") { "${it.first}:${it.second}" }
     val dp = types.joinToString(";") { t ->
-        "${t.id}:${deposits[t.id] ?: 0}:${depositKinds[t.id] ?: ""}"
+        "${t.id}:${deposits[t.id] ?: 0}:${depositKinds[t.id] ?: ""}:${depositPrices[t.id] ?: ""}"
     }
     return "$body|$cash|$wechat|$alipay|$note|$ex|$dp"
 }

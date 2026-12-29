@@ -162,7 +162,8 @@ object Backup {
         if (withTypes) {
             val arr = JSONArray()
             db.rawQuery(
-                "SELECT name,weight,sell_price,fill_price,sort,active FROM bottle_type ORDER BY sort,id",
+                "SELECT name,weight,sell_price,fill_price,sort,active,deposit_price,out_price" +
+                    " FROM bottle_type ORDER BY sort,id",
                 null
             ).use { c ->
                 while (c.moveToNext()) {
@@ -174,6 +175,8 @@ object Backup {
                             .put("fill", c.getDouble(3))
                             .put("sort", c.getInt(4))
                             .put("active", c.getInt(5) == 1)
+                            .put("deposit", c.getDouble(6))
+                            .put("out", c.getDouble(7))
                     )
                     tick("正在打包 ${label(TYPES)}")
                 }
@@ -297,7 +300,7 @@ object Backup {
                     // 押出去 / 卖断的瓶也要带走，不然对面库存会多出这几只
                     val bottles = JSONArray()
                     db.rawQuery(
-                        """SELECT t.name,bb.kind,bb.qty FROM bill_bottle bb
+                        """SELECT t.name,bb.kind,bb.qty,bb.unit_price FROM bill_bottle bb
                            JOIN bottle_type t ON t.id=bb.type_id WHERE bb.bill_id=? ORDER BY bb.id""",
                         arrayOf(billId.toString())
                     ).use { x ->
@@ -307,6 +310,7 @@ object Backup {
                                     .put("type", x.getString(0))
                                     .put("kind", x.getString(1))
                                     .put("qty", x.getInt(2))
+                                    .put("price", x.getDouble(3))
                             )
                         }
                     }
@@ -756,6 +760,7 @@ object Backup {
             // 绝不能反过来覆盖瓶种当前售价——否则覆盖同步后，价格会被历史上最后一单的成交价顶掉。
             fun typeId(name: String, weight: Double? = null, sell: Double? = null,
                        fill: Double? = null, sort: Int? = null, active: Boolean? = null,
+                       deposit: Double? = null, out: Double? = null,
                        force: Boolean = false): Long {
                 val exist = db.rawQuery(
                     "SELECT id FROM bottle_type WHERE name=? LIMIT 1", arrayOf(name)
@@ -768,6 +773,8 @@ object Backup {
                         fill?.let { cv.put("fill_price", it) }
                         sort?.let { cv.put("sort", it) }
                         active?.let { cv.put("active", if (it) 1 else 0) }
+                        deposit?.let { cv.put("deposit_price", it) }
+                        out?.let { cv.put("out_price", it) }
                         if (cv.size() > 0) db.update("bottle_type", cv, "id=?", arrayOf(exist.toString()))
                     }
                     return exist
@@ -779,6 +786,8 @@ object Backup {
                     put("fill_price", fill ?: 0.0)
                     put("sort", sort ?: 99)
                     put("active", if (active != false) 1 else 0)
+                    put("deposit_price", deposit ?: 0.0)
+                    put("out_price", out ?: 0.0)
                 }
                 return db.insert("bottle_type", null, cv)
             }
@@ -910,6 +919,9 @@ object Backup {
                             put("type_id", tid)
                             put("kind", kind)
                             put("qty", qty)
+                            // 老备份里押/卖瓶的钱是手写在额外收费里的，没有这个字段就给 0，
+                            // 免得和新加的押/卖瓶价重复算两遍
+                            put("unit_price", bo.optDouble("price", 0.0))
                         })
                         if (!newShape) {
                             db.execSQL(
@@ -933,11 +945,12 @@ object Backup {
                         mergedDetails++
                     }
                 }
-                // 明细动过了，单子金额按「明细 + 额外收费」重算，欠款 = 总额 - 已收
+                // 明细动过了，单子金额按「明细 + 额外收费 + 押/卖瓶」重算，欠款 = 总额 - 已收
                 val sum = db.rawQuery(
                     """SELECT (SELECT COALESCE(SUM(qty*unit_price),0) FROM bill_item WHERE bill_id=?)
-                       + (SELECT COALESCE(SUM(amount),0) FROM bill_extra WHERE bill_id=?)""",
-                    arrayOf(billId.toString(), billId.toString())
+                       + (SELECT COALESCE(SUM(amount),0) FROM bill_extra WHERE bill_id=?)
+                       + (SELECT COALESCE(SUM(qty*unit_price),0) FROM bill_bottle WHERE bill_id=?)""",
+                    arrayOf(billId.toString(), billId.toString(), billId.toString())
                 ).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
                 if (sum > 0.0) {
                     db.execSQL(
@@ -994,7 +1007,11 @@ object Backup {
                     typeId(
                         t.optString("name"), t.optDouble("weight", 0.0),
                         t.optDouble("sell", 0.0), t.optDouble("fill", 0.0),
-                        t.optInt("sort", 99), t.optBoolean("active", true), force = true
+                        t.optInt("sort", 99), t.optBoolean("active", true),
+                        // 老备份没有这两项，缺的时候给 null，别把对面已经设好的押/卖瓶价抹成 0
+                        if (t.has("deposit")) t.optDouble("deposit", 0.0) else null,
+                        if (t.has("out")) t.optDouble("out", 0.0) else null,
+                        force = true
                     )
                 }
             }
@@ -1175,6 +1192,7 @@ object Backup {
                                     put("type_id", tid)
                                     put("kind", bo.optString("kind", "押瓶"))
                                     put("qty", qty)
+                                    put("unit_price", bo.optDouble("price", 0.0))
                                 })
                                 // 老备份（有个版本之前）押/卖断只数没并进明细，这里补上，
                                 // 不然导进来会多出欠瓶、卖气只数也少算

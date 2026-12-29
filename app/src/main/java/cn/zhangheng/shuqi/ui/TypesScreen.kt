@@ -47,7 +47,7 @@ fun TypesScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppBar(
             title = "气瓶种类",
-            subtitle = "重量、售价、充气价都能自己定",
+            subtitle = "重量、售价、充气价、押/卖瓶价都能自己定",
             back = true,
             onBack = onBack,
             action = "＋新增",
@@ -94,6 +94,11 @@ fun TypesScreen(onBack: () -> Unit) {
                                 fontSize = 11.5.sp,
                                 color = Sub
                             )
+                            Text(
+                                "押瓶 ¥${money(t.depositPrice)}/只　卖瓶 ¥${money(t.outPrice)}/只",
+                                fontSize = 11.sp,
+                                color = if (t.depositPrice > 0 || t.outPrice > 0) Sub else Warn
+                            )
                         }
                         Text("›", color = Sub, fontSize = 20.sp)
                     }
@@ -124,6 +129,13 @@ fun TypesScreen(onBack: () -> Unit) {
             mutableStateOf(t?.let { money(it.fillPrice) } ?: "")
         }
         var active by remember(t?.id, creating) { mutableStateOf(true) }
+        // 押瓶价 / 卖瓶价：客户押一只满瓶退多少、直接买断一只多少钱，开单时自动带出来
+        var deposit by remember(t?.id, creating) {
+            mutableStateOf(t?.let { if (it.depositPrice > 0) money(it.depositPrice) else "" } ?: "")
+        }
+        var out by remember(t?.id, creating) {
+            mutableStateOf(t?.let { if (it.outPrice > 0) money(it.outPrice) else "" } ?: "")
+        }
 
         AlertDialog(
             onDismissRequest = { creating = false; editing = null },
@@ -179,6 +191,36 @@ fun TypesScreen(onBack: () -> Unit) {
                             Switch(checked = active, onCheckedChange = { active = it })
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = deposit,
+                            onValueChange = { deposit = it.filter { c -> c.isDigit() || c == '.' } },
+                            keyboardOptions = kMoney,
+                            label = { Text("押瓶价 ¥/只", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                        OutlinedTextField(
+                            value = out,
+                            onValueChange = { out = it.filter { c -> c.isDigit() || c == '.' } },
+                            keyboardOptions = kMoney,
+                            label = { Text("卖瓶价 ¥/只", fontSize = 11.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = fieldColors()
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "押瓶 = 客户押一只满瓶交的押金；卖瓶 = 直接把瓶买断的瓶钱。" +
+                            "留空按 0 算，开单时押/卖瓶会自动按这个价算进合计。",
+                        fontSize = 10.5.sp,
+                        color = Sub
+                    )
                 }
             },
             confirmButton = {
@@ -189,7 +231,9 @@ fun TypesScreen(onBack: () -> Unit) {
                             weight.toDoubleOrNull() ?: 0.0,
                             sell.toDoubleOrNull() ?: 0.0,
                             fill.toDoubleOrNull() ?: 0.0,
-                            active
+                            active,
+                            deposit.toDoubleOrNull() ?: 0.0,
+                            out.toDoubleOrNull() ?: 0.0
                         )
                         rev++
                     }

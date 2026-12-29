@@ -66,14 +66,16 @@ object Repo {
 
     fun types(includeInactive: Boolean = false): List<BottleType> =
         memo("types|$includeInactive") {
-            val sql = "SELECT id,name,weight,sell_price,fill_price,active FROM bottle_type" +
+            val sql = "SELECT id,name,weight,sell_price,fill_price,active,deposit_price,out_price" +
+                " FROM bottle_type" +
                 (if (includeInactive) "" else " WHERE active=1") + " ORDER BY sort,id"
             val out = mutableListOf<BottleType>()
             r().rawQuery(sql, null).use { c ->
                 while (c.moveToNext()) {
                     out += BottleType(
                         c.lng("id"), c.str("name"), c.dbl("weight"),
-                        c.dbl("sell_price"), c.dbl("fill_price"), c.int("active") == 1
+                        c.dbl("sell_price"), c.dbl("fill_price"), c.int("active") == 1,
+                        c.dbl("deposit_price"), c.dbl("out_price")
                     )
                 }
             }
@@ -82,7 +84,8 @@ object Repo {
 
     fun saveType(
         id: Long?, name: String, weight: Double,
-        sellPrice: Double, fillPrice: Double, active: Boolean = true
+        sellPrice: Double, fillPrice: Double, active: Boolean = true,
+        depositPrice: Double = 0.0, outPrice: Double = 0.0
     ): Long {
         val cv = ContentValues().apply {
             put("name", name)
@@ -90,6 +93,8 @@ object Repo {
             put("sell_price", sellPrice)
             put("fill_price", fillPrice)
             put("active", if (active) 1 else 0)
+            put("deposit_price", depositPrice)
+            put("out_price", outPrice)
         }
         val out = if (id == null) {
             cv.put("sort", types(true).size)
@@ -125,7 +130,7 @@ object Repo {
     fun stock(): List<StockLine> = memo("stock") {
         // 押/卖断的瓶已经并进 bill_item.qty，这里不能再扣一次；它们只影响「客户欠瓶」
         val sql = """
-            SELECT t.id,t.name,t.weight,t.sell_price,t.fill_price,
+            SELECT t.id,t.name,t.weight,t.sell_price,t.fill_price,t.deposit_price,t.out_price,
               COALESCE(o.full_qty,0)+COALESCE(fi.q,0)-COALESCE(bi.q,0)+COALESCE(ad.f,0) AS full_qty,
               COALESCE(o.empty_qty,0)+COALESCE(er.q,0)-COALESCE(fo.q,0)+COALESCE(ad.e,0) AS empty_qty,
               COALESCE(bi.q,0)-COALESCE(bb.q,0)-COALESCE(er.q,0) AS at_cust
@@ -149,7 +154,8 @@ object Repo {
             while (c.moveToNext()) {
                 val t = BottleType(
                     c.lng("id"), c.str("name"), c.dbl("weight"),
-                    c.dbl("sell_price"), c.dbl("fill_price")
+                    c.dbl("sell_price"), c.dbl("fill_price"), true,
+                    c.dbl("deposit_price"), c.dbl("out_price")
                 )
                 out += StockLine(t, c.int("full_qty"), c.int("empty_qty"), c.int("at_cust"))
             }
@@ -970,8 +976,10 @@ object Repo {
         bottles: List<BillBottle> = emptyList(),
         delivered: Boolean = true
     ): Long {
-        // 额外收费（装管阀这类）也计入这一单的总额，挂账、收款都按总额算
-        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
+        // 额外收费（装管阀这类）也计入这一单的总额，挂账、收款都按总额算；
+        // 押瓶 / 卖瓶的钱按瓶种价跟着单子一起收，也算进总额
+        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount } +
+            bottles.sumOf { it.amount }
         val paid = cash + wechat + alipay
         val credit = (total - paid).coerceAtLeast(0.0)
         val db = w()
@@ -1093,11 +1101,11 @@ object Repo {
         }
         val bottles = mutableListOf<BillBottle>()
         db.rawQuery(
-            "SELECT type_id,kind,qty FROM bill_bottle WHERE bill_id=? ORDER BY id",
+            "SELECT type_id,kind,qty,unit_price FROM bill_bottle WHERE bill_id=? ORDER BY id",
             arrayOf(id.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                bottles += BillBottle(c.lng("type_id"), c.str("kind"), c.int("qty"))
+                bottles += BillBottle(c.lng("type_id"), c.str("kind"), c.int("qty"), c.dbl("unit_price"))
             }
         }
         return h.copy(lines = lines, returns = ret, extras = extras, bottles = bottles)
@@ -1123,6 +1131,8 @@ object Repo {
                 put("type_id", b.typeId)
                 put("kind", b.kind)
                 put("qty", b.qty)
+                // 押瓶价 / 卖瓶价按开单当时的价存死，以后改瓶种价也不动这张单
+                put("unit_price", b.unitPrice)
             })
         }
     }
@@ -1140,7 +1150,8 @@ object Repo {
         delivered: Boolean? = null
     ) {
         val old = bill(id) ?: return
-        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount }
+        val total = lines.sumOf { it.amount } + extras.sumOf { it.amount } +
+            bottles.sumOf { it.amount }
         val paid = cash + wechat + alipay
         val credit = (total - paid).coerceAtLeast(0.0)
         val db = w()
