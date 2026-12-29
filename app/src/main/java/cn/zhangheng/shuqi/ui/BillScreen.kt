@@ -408,29 +408,29 @@ fun BillScreen(
                         }
                     }
                     val back = if (prepaid) 0 else ret[t.id] ?: 0
-                    // 客户欠着瓶就一直把提醒留在原地：没收齐给一键全收回，
-                    // 收齐了也只换成绿色的「已全收回」，别让按钮改个数字就凭空消失
-                    if (!prepaid && have > 0) {
+                    // 记完这一单客户手上还欠几只：原来欠的 + 这次送出去的 − 这次收回的。
+                    // 只看历史欠瓶的「全收回」会骗人——送 1 只、瓶一只没收，照样又欠 1 只
+                    val after = have + q - back
+                    if (!prepaid && (have > 0 || q > 0)) {
                         Spacer(Modifier.height(6.dp))
-                        if (back != have) {
+                        if (have > 0 && back != have) {
                             SmallChip("欠 $have 只全收回") { ret[t.id] = have }
-                        } else {
-                            Text(
-                                "✓ 欠 $have 只已全收回",
-                                fontSize = 11.sp,
-                                color = Ok,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(OkSoft)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Spacer(Modifier.height(5.dp))
                         }
+                        Text(
+                            if (after > 0) "记完这一单，客户欠 $after 只瓶"
+                            else "记完这一单，客户不欠瓶",
+                            fontSize = 11.sp,
+                            color = if (after > 0) Violet else Ok
+                        )
                     }
-                    if (back > have) {
+                    // 收的比「原来欠的 + 这单刚送出去的」还多：多的那几只没处挂，会进店里空瓶
+                    val owed = have + q
+                    if (back > owed) {
                         Spacer(Modifier.height(6.dp))
                         Hint(
-                            "比欠瓶记录的 $have 只多收了 ${back - have} 只，按实际填的记账，" +
-                                "多出的会进店里空瓶。",
+                            "这单送 $q 只、原来欠 $have 只，一共 $owed 只；这次收了 $back 只，" +
+                                "多出的 ${back - owed} 只按实际记，会进店里空瓶。",
                             Warn, WarnSoft
                         )
                     }
