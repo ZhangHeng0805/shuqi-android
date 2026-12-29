@@ -408,9 +408,23 @@ fun BillScreen(
                         }
                     }
                     val back = if (prepaid) 0 else ret[t.id] ?: 0
-                    if (!prepaid && have > 0 && back != have) {
+                    // 客户欠着瓶就一直把提醒留在原地：没收齐给一键全收回，
+                    // 收齐了也只换成绿色的「已全收回」，别让按钮改个数字就凭空消失
+                    if (!prepaid && have > 0) {
                         Spacer(Modifier.height(6.dp))
-                        SmallChip("欠 $have 只全收回") { ret[t.id] = have }
+                        if (back != have) {
+                            SmallChip("欠 $have 只全收回") { ret[t.id] = have }
+                        } else {
+                            Text(
+                                "✓ 欠 $have 只已全收回",
+                                fontSize = 11.sp,
+                                color = Ok,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(OkSoft)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     if (back > have) {
                         Spacer(Modifier.height(6.dp))
