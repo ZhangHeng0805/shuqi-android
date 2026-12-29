@@ -418,7 +418,8 @@ fun BillScreen(
                         Spacer(Modifier.width(6.dp))
                         listOf(BillBottle.DEPOSIT, BillBottle.SOLD).forEach { k ->
                             val on = depKindOf(t) == k
-                            val up = if (k == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
+                            // 选中的这种显示这一单实际用的价（可能被临时改过）
+                            val up = if (on) dp(t) else if (k == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
                             Text(
                                 if (up > 0) "$k ¥${money(up)}" else "$k 未设价",
                                 fontSize = 11.sp,
@@ -438,42 +439,59 @@ fun BillScreen(
                         Spacer(Modifier.weight(1f))
                         NumField(value = dep0) { depQty[t.id] = it }
                     }
-                    if (dep0 > 0) {
-                        val kind0 = depKindOf(t)
-                        val full0 = stockFull[t.id] ?: 0
-                        val unit0 = dp(t)
-                        Spacer(Modifier.height(6.dp))
-                        // 单价：默认是瓶种里设的押瓶价 / 卖瓶价，临时改价可以在这里改
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 单价一直露在外面、随时可改：押瓶用押瓶价，卖断用卖瓶价，
+                    // 默认是瓶种里设的价，只改这一单不影响瓶种设置
+                    val kind0 = depKindOf(t)
+                    val unit0 = dp(t)
+                    val type0 = if (kind0 == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                "${if (kind0 == BillBottle.DEPOSIT) "押瓶价" else "卖瓶价"}",
+                                if (kind0 == BillBottle.DEPOSIT) "押瓶价" else "卖瓶价",
                                 fontSize = 11.sp,
-                                color = Ink2,
-                                modifier = Modifier.weight(1f)
+                                color = Ink2
                             )
                             Text(
-                                "${dep0} 只 × ¥${money2(unit0)} = ",
-                                fontSize = 11.sp,
-                                color = Sub
-                            )
-                            OutlinedTextField(
-                                value = depPrice[t.id] ?: money2(unit0),
-                                onValueChange = { s ->
-                                    depPrice[t.id] = s.filter { c -> c.isDigit() || c == '.' }
-                                },
-                                keyboardOptions = kMoney,
-                                singleLine = true,
-                                prefix = { Text("¥", fontSize = 13.sp) },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.width(104.dp),
-                                colors = fieldColors()
+                                if (type0 > 0) "瓶种默认 ¥${money2(type0)}/只，这一单可改"
+                                else "瓶种还没设价，这里填了先按这个算",
+                                fontSize = 10.sp,
+                                color = if (type0 > 0) Sub else Warn
                             )
                         }
+                        OutlinedTextField(
+                            value = depPrice[t.id] ?: money2(unit0),
+                            onValueChange = { s ->
+                                depPrice[t.id] = s.filter { c -> c.isDigit() || c == '.' }
+                            },
+                            keyboardOptions = kMoney,
+                            singleLine = true,
+                            prefix = { Text("¥", fontSize = 13.sp) },
+                            suffix = { Text("/只", fontSize = 10.5.sp, color = Sub) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.width(118.dp),
+                            colors = fieldColors()
+                        )
+                    }
+                    if (dep0 <= 0 && depPrice[t.id] != null) {
+                        // 只数还是 0：价改了也不会计进这一单，说清楚免得以为已经生效
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"} " +
-                                "¥${money2(dep0 * unit0)} 已算进合计，这几只的气钱在小计里",
-                            fontSize = 12.sp,
+                            "只数填上以后，才按 ¥${money2(unit0)}/只 算进这一单",
+                            fontSize = 10.5.sp,
+                            color = Sub,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (dep0 > 0) {
+                        val full0 = stockFull[t.id] ?: 0
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${dep0} 只 × ¥${money2(unit0)} = " +
+                                "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"} " +
+                                "¥${money2(dep0 * unit0)}，已算进合计（这几只的气钱在小计里）",
+                            fontSize = 11.5.sp,
                             color = Blue,
                             textAlign = TextAlign.End,
                             modifier = Modifier.fillMaxWidth()
