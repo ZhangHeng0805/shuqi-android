@@ -337,17 +337,26 @@ fun BillScreen(
                                 )
                             }
                         }
-                        // 小计按「送瓶 + 押/卖瓶」的只数算气钱，押金 / 瓶款另算，见下面那行
+                        // 这一行（这一个瓶种）的合计：送瓶 + 押/卖瓶的气钱，加上押金 / 瓶款
                         val gasSub = (q + dep0) * p(t)
-                        if (gasSub > 0.001) {
+                        val btlSub = dep0 * dp(t)
+                        val subTotal = gasSub + btlSub
+                        if (subTotal > 0.001) {
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("小计", fontSize = 10.5.sp, color = Sub)
+                                Text("合计", fontSize = 10.5.sp, color = Sub)
                                 Text(
-                                    "¥${money2(gasSub)}",
+                                    "¥${money2(subTotal)}",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Blue
                                 )
+                                if (btlSub > 0.001) {
+                                    Text(
+                                        "含押/卖瓶 ¥${money2(btlSub)}",
+                                        fontSize = 9.5.sp,
+                                        color = Sub
+                                    )
+                                }
                             }
                         }
                     }
@@ -491,7 +500,7 @@ fun BillScreen(
                         Text(
                             "${dep0} 只 × ¥${money2(unit0)} = " +
                                 "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"} " +
-                                "¥${money2(dep0 * unit0)}，已算进合计（这几只的气钱在小计里）",
+                                "¥${money2(dep0 * unit0)}，已算进这一行合计（这几只的气钱也在上面）",
                             fontSize = 11.5.sp,
                             color = Blue,
                             textAlign = TextAlign.End,
@@ -515,39 +524,6 @@ fun BillScreen(
                                 Ink2, Color(0xFFF4F6FA)
                             )
                         }
-                    }
-                }
-            }
-
-            // 大小瓶区域下面直接给一个总计：改瓶数、改价的当下就知道这一单要收多少钱，
-            // 不用一直滚到底部去看合计
-            if (gasTotal > 0.001 || bottleTotal > 0.001 || extraTotal > 0.001) {
-                CardBox {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "这一单合计",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = InkDark
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                buildString {
-                                    append("气费 ¥${money2(gasTotal)}")
-                                    if (bottleTotal > 0.001) append(" + 押/卖瓶 ¥${money2(bottleTotal)}")
-                                    if (extraTotal > 0.001) append(" + 额外 ¥${money2(extraTotal)}")
-                                },
-                                fontSize = 10.5.sp,
-                                color = Sub
-                            )
-                        }
-                        Text(
-                            "¥${money2(total)}",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Blue
-                        )
                     }
                 }
             }
