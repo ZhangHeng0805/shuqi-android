@@ -319,13 +319,46 @@ fun BillScreen(
                 val have = custBottles[t.id] ?: 0
                 val dep0 = depQty[t.id] ?: 0
                 CardBox {
+                    // 头部：瓶种、欠瓶、店里满瓶；右边这一种的气钱
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(t.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "客户欠瓶 $have 只",
+                                    fontSize = 11.sp,
+                                    color = if (have > 0) Violet else Sub
+                                )
+                                Text(
+                                    "店里满瓶 ${stockFull[t.id] ?: 0} 只",
+                                    fontSize = 11.sp,
+                                    color = Sub
+                                )
+                            }
+                        }
+                        // 小计按「送瓶 + 押/卖瓶」的只数算气钱，押金 / 瓶款另算，见下面那行
+                        val gasSub = (q + dep0) * p(t)
+                        if (gasSub > 0.001) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("小计", fontSize = 10.5.sp, color = Sub)
+                                Text(
+                                    "¥${money2(gasSub)}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Blue
+                                )
+                            }
+                        }
+                    }
+                    // 气价单独一行：可以逐单改，旁边写清瓶种默认价
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("气价", fontSize = 12.sp, color = Ink2)
                             Text(
-                                "客户欠瓶 $have 只",
-                                fontSize = 11.sp,
-                                color = if (have > 0) Violet else Sub
+                                "瓶种默认 ¥${money2(t.sellPrice)}/只",
+                                fontSize = 10.5.sp,
+                                color = Sub
                             )
                         }
                         OutlinedTextField(
@@ -335,10 +368,15 @@ fun BillScreen(
                             singleLine = true,
                             prefix = { Text("¥", fontSize = 13.sp) },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.width(96.dp),
+                            modifier = Modifier.width(112.dp),
                             colors = fieldColors()
                         )
-                        Spacer(Modifier.width(8.dp))
+                    }
+                    // 送瓶数、收瓶数并成一行，省掉一行高度
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("送瓶", fontSize = 12.sp, color = Ink2)
+                        Spacer(Modifier.width(6.dp))
                         Stepper(q) { nv ->
                             qty[t.id] = nv
                             // 只在没手填过时给个默认值，别把已经填好的空瓶数冲掉
@@ -349,86 +387,61 @@ fun BillScreen(
                                 else -> minOf(have, nv)
                             }
                         }
+                        Spacer(Modifier.weight(1f))
+                        Text("收瓶", fontSize = 12.sp, color = Ink2)
+                        Spacer(Modifier.width(6.dp))
+                        // 预售单气还没送、瓶也不会当场收，这里锁住，免得白记一笔空瓶回来
+                        if (prepaid) {
+                            Text("预售不计", fontSize = 11.sp, color = Sub)
+                        } else {
+                            NumField(value = ret[t.id] ?: 0) { ret[t.id] = it }
+                        }
                     }
-                    if (q > 0) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("收回空瓶", fontSize = 12.sp, color = Ink2)
-                                Text(
-                                    if (prepaid) "预售单先不记收瓶，送气那天再填" else "欠瓶记录 $have 只",
-                                    fontSize = 10.5.sp,
-                                    color = if (prepaid) Sub else if (have > 0) Violet else Sub
-                                )
-                            }
-                            // 预售单气还没送、瓶也不会当场收，这里锁住，免得白记一笔空瓶回来
-                            NumField(value = if (prepaid) 0 else ret[t.id] ?: 0) {
-                                if (!prepaid) ret[t.id] = it
-                            }
-                        }
-                        val back = if (prepaid) 0 else ret[t.id] ?: 0
-                        if (!prepaid && have > 0 && back != have) {
-                            Spacer(Modifier.height(6.dp))
-                            SmallChip("欠 $have 只全收回") { ret[t.id] = have }
-                        }
-                        if (back > have) {
-                            Spacer(Modifier.height(6.dp))
-                            Hint(
-                                "比欠瓶记录的 $have 只多收了 ${back - have} 只，按实际填的记账，" +
-                                    "多出的会进店里空瓶。",
-                                Warn, WarnSoft
-                            )
-                        }
+                    val back = if (prepaid) 0 else ret[t.id] ?: 0
+                    if (!prepaid && have > 0 && back != have) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            "小计 ¥${money2(q * p(t))}" +
-                                if (dep0 > 0) "（气钱，${depKindOf(t)} $dep0 只的气钱也算在这里）" else "",
-                            fontSize = 12.sp,
-                            color = Blue,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.fillMaxWidth()
+                        SmallChip("欠 $have 只全收回") { ret[t.id] = have }
+                    }
+                    if (back > have) {
+                        Spacer(Modifier.height(6.dp))
+                        Hint(
+                            "比欠瓶记录的 $have 只多收了 ${back - have} 只，按实际填的记账，" +
+                                "多出的会进店里空瓶。",
+                            Warn, WarnSoft
                         )
                     }
-                    // 押 / 卖瓶：客户把满瓶带走（气已经卖了，气钱算进这一单），
-                    // 只是这几只不用还——不记客户欠瓶；押金 / 瓶款按瓶种里设的价自动算进合计
+                    // 押 / 卖瓶：选项、只数同一行，不再单独占一行。
+                    // 客户把满瓶带走，气钱算进这一单，押金 / 瓶款按瓶种里设的价自动算进合计
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("押 / 卖瓶", fontSize = 12.sp, color = Ink2)
+                        Text("押/卖", fontSize = 12.sp, color = Ink2)
+                        Spacer(Modifier.width(6.dp))
+                        listOf(BillBottle.DEPOSIT, BillBottle.SOLD).forEach { k ->
+                            val on = depKindOf(t) == k
+                            val up = if (k == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
                             Text(
-                                "店里满瓶 ${stockFull[t.id] ?: 0} 只",
-                                fontSize = 10.5.sp,
-                                color = Sub
+                                if (up > 0) "$k ¥${money(up)}" else "$k 未设价",
+                                fontSize = 11.sp,
+                                color = if (on) Color.White else Blue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (on) Blue else BlueSoft)
+                                    .clickable {
+                                        depKind[t.id] = k
+                                        // 换押/卖，价格跟着瓶种重新带一遍，别留着上一种的价
+                                        depPrice.remove(t.id)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
                             )
+                            Spacer(Modifier.width(6.dp))
                         }
+                        Spacer(Modifier.weight(1f))
                         NumField(value = dep0) { depQty[t.id] = it }
                     }
                     if (dep0 > 0) {
                         val kind0 = depKindOf(t)
                         val full0 = stockFull[t.id] ?: 0
                         val unit0 = dp(t)
-                        Spacer(Modifier.height(6.dp))
-                        // 押或者卖断：两种价不一样，标签上直接把瓶种里的价写出来
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(BillBottle.DEPOSIT, BillBottle.SOLD).forEach { k ->
-                                val on = kind0 == k
-                                val up = if (k == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
-                                Text(
-                                    if (up > 0) "$k ¥${money2(up)}/只" else "$k 未设价",
-                                    fontSize = 11.sp,
-                                    color = if (on) Color.White else Blue,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (on) Blue else BlueSoft)
-                                        .clickable {
-                                            depKind[t.id] = k
-                                            // 换押/卖，价格跟着瓶种重新带一遍，别留着上一种的价
-                                            depPrice.remove(t.id)
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                         Spacer(Modifier.height(6.dp))
                         // 单价：默认是瓶种里设的押瓶价 / 卖瓶价，临时改价可以在这里改
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -459,7 +472,7 @@ fun BillScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "${if (kind0 == BillBottle.DEPOSIT) "押金" else "瓶款"} " +
-                                "¥${money2(dep0 * unit0)} 已算进合计（不含气钱）",
+                                "¥${money2(dep0 * unit0)} 已算进合计，这几只的气钱在小计里",
                             fontSize = 12.sp,
                             color = Blue,
                             textAlign = TextAlign.End,
