@@ -582,7 +582,7 @@ fun BillScreen(
                             OutlinedTextField(
                                 value = item.first,
                                 onValueChange = { extras[i] = it to extras[i].second },
-                                placeholder = { Text("装管阀", fontSize = 11.sp) },
+                                placeholder = { Text("收费项", fontSize = 11.sp) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f),
