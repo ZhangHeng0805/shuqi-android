@@ -338,6 +338,10 @@ fun BillScreen(
                 val q = qty[t.id] ?: 0
                 val have = custBottles[t.id] ?: 0
                 val dep0 = depQty[t.id] ?: 0
+                // 这一个瓶种的钱：气钱（送瓶 + 押/卖瓶的只数）和押金 / 瓶款
+                val gasSub = (q + dep0) * p(t)
+                val btlSub = dep0 * dp(t)
+                val subTotal = gasSub + btlSub
                 CardBox {
                     // 头部：瓶种、欠瓶、店里满瓶；右边这一种的气钱
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,9 +361,6 @@ fun BillScreen(
                             }
                         }
                         // 这一行（这一个瓶种）的合计：送瓶 + 押/卖瓶的气钱，加上押金 / 瓶款
-                        val gasSub = (q + dep0) * p(t)
-                        val btlSub = dep0 * dp(t)
-                        val subTotal = gasSub + btlSub
                         if (subTotal > 0.001) {
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("合计", fontSize = 10.5.sp, color = Sub)
@@ -369,22 +370,26 @@ fun BillScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = Blue
                                 )
-                                // 合计怎么来的：气钱几只、押/卖瓶几只，各多少钱
-                                Text(
-                                    "气钱 ${q + dep0}只 ¥${money2(gasSub)}",
-                                    fontSize = 9.5.sp,
-                                    color = Sub
-                                )
-                                if (btlSub > 0.001) {
-                                    Text(
-                                        "${if (depKindOf(t) == BillBottle.DEPOSIT) "押瓶" else "卖瓶"} " +
-                                            "${dep0}只 ¥${money2(btlSub)}",
-                                        fontSize = 9.5.sp,
-                                        color = Sub
-                                    )
-                                }
                             }
                         }
+                    }
+                    // 合计怎么来的：气钱几只、押/卖瓶几只，并成一行横着写，不占几行高度
+                    if (gasSub + btlSub > 0.001) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            buildString {
+                                append("气钱 ${q + dep0}只 ¥${money2(gasSub)}")
+                                if (btlSub > 0.001) {
+                                    append("　＋　")
+                                    append(if (depKindOf(t) == BillBottle.DEPOSIT) "押瓶" else "卖瓶")
+                                    append(" ${dep0}只 ¥${money2(btlSub)}")
+                                }
+                            },
+                            fontSize = 10.sp,
+                            color = Sub,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     // 气价单独一行：可以逐单改，旁边写清瓶种默认价
                     Spacer(Modifier.height(8.dp))
