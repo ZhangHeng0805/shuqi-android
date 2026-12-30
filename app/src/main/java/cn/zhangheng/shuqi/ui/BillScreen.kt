@@ -408,8 +408,9 @@ fun BillScreen(
                             keyboardOptions = kMoney,
                             singleLine = true,
                             prefix = { Text("¥", fontSize = 13.sp) },
+                            suffix = { Text("/只", fontSize = 10.5.sp, color = Sub) },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.width(112.dp),
+                            modifier = Modifier.width(118.dp),
                             colors = fieldColors()
                         )
                     }
