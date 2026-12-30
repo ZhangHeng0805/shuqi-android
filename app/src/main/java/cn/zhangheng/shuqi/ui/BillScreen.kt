@@ -369,9 +369,16 @@ fun BillScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = Blue
                                 )
+                                // 合计怎么来的：气钱几只、押/卖瓶几只，各多少钱
+                                Text(
+                                    "气钱 ${q + dep0}只 ¥${money2(gasSub)}",
+                                    fontSize = 9.5.sp,
+                                    color = Sub
+                                )
                                 if (btlSub > 0.001) {
                                     Text(
-                                        "含押/卖瓶 ¥${money2(btlSub)}",
+                                        "${if (depKindOf(t) == BillBottle.DEPOSIT) "押瓶" else "卖瓶"} " +
+                                            "${dep0}只 ¥${money2(btlSub)}",
                                         fontSize = 9.5.sp,
                                         color = Sub
                                     )
