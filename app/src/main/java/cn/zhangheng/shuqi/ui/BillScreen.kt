@@ -114,6 +114,25 @@ fun BillScreen(
     }
     val stockFull = remember(DataRev.v) { Repo.stock().associate { it.type.id to it.full } }
 
+    // 改单时要先把它原来对欠瓶的影响扣回来，不然「客户欠瓶」里已经含了这一单自己送出去的瓶
+    val oldOut = remember {
+        mutableMapOf<Long, Int>().apply {
+            val b = old ?: return@apply
+            if (!b.delivered) return@apply
+            b.lines.forEach { l ->
+                val loose = b.bottles.filter { it.typeId == l.typeId }.sumOf { it.qty }
+                put(l.typeId, (get(l.typeId) ?: 0) + l.qty - loose)
+            }
+        }
+    }
+    val oldBack = remember {
+        mutableMapOf<Long, Int>().apply {
+            val b = old ?: return@apply
+            if (!b.delivered) return@apply
+            b.returns.forEach { (k, v) -> put(k, v) }
+        }
+    }
+
     var cash by remember { mutableStateOf(dg(old?.cash ?: 0.0)) }
     var wechat by remember { mutableStateOf(dg(old?.wechat ?: 0.0)) }
     var alipay by remember { mutableStateOf(dg(old?.alipay ?: 0.0)) }
@@ -408,13 +427,15 @@ fun BillScreen(
                         }
                     }
                     val back = if (prepaid) 0 else ret[t.id] ?: 0
-                    // 记完这一单客户手上还欠几只：原来欠的 + 这次送出去的 − 这次收回的。
-                    // 只看历史欠瓶的「全收回」会骗人——送 1 只、瓶一只没收，照样又欠 1 只
-                    val after = have + q - back
-                    if (!prepaid && (have > 0 || q > 0)) {
+                    // 这一单之前客户手上欠几只（改单时先把它自己上次送出去的扣回来），
+                    // 记完这一单还剩几只 = 之前欠的 + 这次送的 − 这次收回的
+                    val before = have - (oldOut[t.id] ?: 0) + (oldBack[t.id] ?: 0)
+                    val after = before + q - back
+                    if (!prepaid && (before > 0 || q > 0)) {
                         Spacer(Modifier.height(6.dp))
-                        if (have > 0 && back != have) {
-                            SmallChip("欠 $have 只全收回") { ret[t.id] = have }
+                        // 只差着没收回时才给一键补齐；收够了（哪怕收多了）就别再挂着这个按钮
+                        if (before > back) {
+                            SmallChip("还差 ${before - back} 只没收回") { ret[t.id] = before }
                             Spacer(Modifier.height(5.dp))
                         }
                         Text(
@@ -425,11 +446,11 @@ fun BillScreen(
                         )
                     }
                     // 收的比「原来欠的 + 这单刚送出去的」还多：多的那几只没处挂，会进店里空瓶
-                    val owed = have + q
+                    val owed = before + q
                     if (back > owed) {
                         Spacer(Modifier.height(6.dp))
                         Hint(
-                            "这单送 $q 只、原来欠 $have 只，一共 $owed 只；这次收了 $back 只，" +
+                            "这单送 $q 只、原来还欠 $before 只，一共 $owed 只；这次收了 $back 只，" +
                                 "多出的 ${back - owed} 只按实际记，会进店里空瓶。",
                             Warn, WarnSoft
                         )
