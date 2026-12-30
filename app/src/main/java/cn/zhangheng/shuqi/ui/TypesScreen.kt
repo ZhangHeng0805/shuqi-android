@@ -141,7 +141,9 @@ fun TypesScreen(onBack: () -> Unit) {
             onDismissRequest = { creating = false; editing = null },
             title = { Text(if (t == null) "新增气瓶种类" else "编辑 ${t.name}", fontSize = 16.sp) },
             text = {
-                Column {
+                // 输入法一弹出来，弹窗高度被压，固定高度的输入框会被挤扁、字看不见，
+                // 所以这里让它整块可滚：每行保持原高度，装不下就滚动
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
