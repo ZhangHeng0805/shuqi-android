@@ -484,11 +484,12 @@ fun BillScreen(
                         Spacer(Modifier.weight(1f))
                         NumField(value = dep0) { depQty[t.id] = it }
                     }
-                    // 单价一直露在外面、随时可改：押瓶用押瓶价，卖断用卖瓶价，
-                    // 默认是瓶种里设的价，只改这一单不影响瓶种设置
+                    // 单价：押瓶用押瓶价，卖断用卖瓶价，默认取瓶种里设的价，
+                    // 只改这一单不影响瓶种设置。没填只数时这一行不露出来，免得白占地方
                     val kind0 = depKindOf(t)
                     val unit0 = dp(t)
                     val type0 = if (kind0 == BillBottle.DEPOSIT) t.depositPrice else t.outPrice
+                    if (dep0 > 0) {
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -518,18 +519,6 @@ fun BillScreen(
                             colors = fieldColors()
                         )
                     }
-                    if (dep0 <= 0 && depPrice[t.id] != null) {
-                        // 只数还是 0：价改了也不会计进这一单，说清楚免得以为已经生效
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "只数填上以后，才按 ¥${money2(unit0)}/只 算进这一单",
-                            fontSize = 10.5.sp,
-                            color = Sub,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (dep0 > 0) {
                         val full0 = stockFull[t.id] ?: 0
                         Spacer(Modifier.height(4.dp))
                         Text(
